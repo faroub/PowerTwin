@@ -116,6 +116,35 @@ export const SimulationView: React.FC = () => {
       ? 'MAX (unpaced)'
       : `${speedFactor.toFixed(1)} x`;
 
+  /**
+   * The tone of the feedback banner.
+   *
+   * Three states, not two: an action that was executed **and** recorded is a
+   * success; an action that was executed but whose outcome could not be
+   * written to the journal is a warning — the plant moved, the trail has a
+   * gap, and the command must not simply be repeated; everything else is a
+   * failure. A refused command that could not be recorded is a failure, not a
+   * warning: nothing ran, so there is no executed-but-unrecorded plant to
+   * warn about.
+   */
+  const feedbackTone = (result: ControlResponse): 'success' | 'degraded' | 'failure' => {
+    if (result.success && result.audit?.status !== 'FAILED') {
+      return 'success';
+    }
+    if (result.audit?.status === 'FAILED' && result.audit.action_executed) {
+      return 'degraded';
+    }
+    return 'failure';
+  };
+
+  const tone = feedback ? feedbackTone(feedback) : 'failure';
+  const toneColour =
+    tone === 'success'
+      ? { background: 'rgba(34, 197, 94, 0.15)', border: '#22c55e', text: '#22c55e' }
+      : tone === 'degraded'
+        ? { background: 'rgba(245, 158, 11, 0.15)', border: '#f59e0b', text: '#f59e0b' }
+        : { background: 'rgba(239, 68, 68, 0.15)', border: '#ef4444', text: '#ef4444' };
+
   return (
     <div>
       <div className="view-header">
@@ -127,13 +156,16 @@ export const SimulationView: React.FC = () => {
 
       {feedback && (
         <div
+          data-status={feedback.status}
+          data-audit-status={feedback.audit?.status ?? 'NONE'}
+          data-tone={tone}
           style={{
             padding: '12px 16px',
             borderRadius: '6px',
             marginBottom: '16px',
-            backgroundColor: feedback.success ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-            border: `1px solid ${feedback.success ? '#22c55e' : '#ef4444'}`,
-            color: feedback.success ? '#22c55e' : '#ef4444',
+            backgroundColor: toneColour.background,
+            border: `1px solid ${toneColour.border}`,
+            color: toneColour.text,
             fontSize: '0.9rem',
           }}
         >

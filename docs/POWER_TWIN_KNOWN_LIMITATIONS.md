@@ -385,7 +385,7 @@ attached with `SimulationRuntime.attach_plant` and detached with
 `SimulationRuntime.drop`, and `tests/test_simulation_runtime.py` asserts that
 neither module can offer the old way back.
 
-### 4.9 The Operator-Action Journal Is Fail-Open When a Write Fails
+### 4.9 The Operator-Action Journal Fails Open Outside the Simulation-Control Path
 
 The platform has one dedicated, append-only, tamper-evident operator-action
 journal (`backend/app/core/operator_journal.py`). Every command, setpoint
@@ -395,17 +395,54 @@ change, configuration change, fault and operator action flows through it, and
 The boundary worth knowing about is what happens when a write **fails**. The
 failure is not swallowed: it is raised as an `OperatorJournalError`, logged as
 an error, and the journal marks itself `degraded` and exposes the message.
-But the action that was being recorded is **not** rolled back, and the entry
-is **not** written later. The trail therefore has a gap.
+What happens next depends on **who** was writing.
 
-This is deliberate. A simulation action cannot be undone — the engine has
-already advanced by the time the record is written — and failing closed would
-make the whole plant uncontrollable the moment the disk fills. The operator
-can tell "nothing happened" from "the record could not be written" by reading
-the journal's `degraded` flag and `last_error`; the trail itself does not
-record the gap, and the journal is not a substitute for a signed external
-record. A deployment that needs the trail to survive the loss of the disk
-should copy it off the host.
+**The simulation-control path fails closed for the intent and degrades for
+the outcome.** `POST /api/v1/simulation/control` writes the *intent* to act
+before the engine is touched and the *outcome* afterwards
+(`backend/app/core/audit_sequence.py`):
+
+| What failed | The plant | The answer |
+| --- | --- | --- |
+| the **intent** | **not touched** | `503` with `status="AUDIT_UNAVAILABLE"` — the command was refused |
+| the **outcome** | already moved | `200` with `status="AUDIT_DEGRADED"` — the action happened and could not be undone |
+
+The degraded case is deliberately a `200`. A `5xx` would make a well-behaved
+client repeat the command, and a repeated `STEP` advances the plant a second
+time — a silent hazard. The truth is carried by the body (`status`, `audit`),
+by the `X-Audit-Status` response header, and by the HMI, which renders the
+degraded result as an amber warning rather than a green banner.
+
+**The cost of that choice is a monitoring gap.** A monitor that watches only
+the HTTP status code will not see the degraded result, because the status
+code is `200`. Monitoring must read the body `status`, the `audit.status`
+block or the `X-Audit-Status` header.
+
+**Everything else still fails open.** These writers log the error and mark
+the journal degraded, but do not refuse the underlying event:
+
+- `backend/app/core/audit.py` — authentication events. A login is not
+  refused because the disk is full.
+- `backend/app/core/config_audit.py` — configuration changes.
+- `backend/app/controllers/command_log.py` — commands and setpoint changes.
+- `backend/app/simulation/fault_injection.py` — fault injection.
+
+For those writers the trail has a gap, and the entry is **not** written
+later. This is deliberate: a simulation action cannot be undone — the engine
+has already advanced by the time the record is written — and failing closed
+would make the whole plant uncontrollable the moment the disk fills. The
+operator can tell "nothing happened" from "the record could not be written"
+by reading the journal's `degraded` flag and `last_error`; the trail itself
+does not record the gap, and the journal is not a substitute for a signed
+external record. A deployment that needs the trail to survive the loss of
+the disk should copy it off the host.
+
+**The residual.** An `INTENT` entry with **no matching result** for the same
+`correlation_id` means the outcome is unknown: either the outcome write
+failed, or the process died between the two. Either way the gap is visible
+in the trail itself, which the old design could not offer. A reader of the
+trail must treat such an entry as "attempted, outcome unknown", never as
+"action refused".
 
 ### 4.10 The Illustrative Label Does Not Yet Reach the Operator's Screen
 

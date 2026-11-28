@@ -342,6 +342,106 @@ describe('Simulation Control View', () => {
     expect(bodyOf(mock.callsTo('/api/v1/simulation/control')[0])).toEqual({ action: 'RESET' });
   });
 
+  it('shows a success banner for an action that was executed and recorded', async () => {
+    installFetchMock({
+      '/api/v1/overview': () => jsonResponse(CONNECTED_TELEMETRY),
+      '/api/v1/info': () => jsonResponse(HEALTHY_SYSTEM_INFO),
+      '/api/v1/simulation/control': () =>
+        jsonResponse({
+          status: 'SUCCESS',
+          engine_state: 'PAUSED',
+          message: 'The engine is paused.',
+          audit: {
+            status: 'RECORDED',
+            phase: 'RESULT',
+            correlation_id: 'c0ffee',
+            action_executed: true,
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    const { container } = render(<SimulationView />);
+
+    await user.click(screen.getByRole('button', { name: 'PAUSE' }));
+    await user.click(screen.getByRole('button', { name: /CONFIRM & EXECUTE/ }));
+
+    await waitFor(() => expect(screen.getByText('[SUCCESS]')).toBeInTheDocument());
+    const banner = container.querySelector('[data-tone]');
+    expect(banner).toHaveAttribute('data-tone', 'success');
+    expect(banner).toHaveAttribute('data-audit-status', 'RECORDED');
+  });
+
+  it('shows a warning when the action was executed but not recorded', async () => {
+    installFetchMock({
+      '/api/v1/overview': () => jsonResponse(CONNECTED_TELEMETRY),
+      '/api/v1/info': () => jsonResponse(HEALTHY_SYSTEM_INFO),
+      '/api/v1/simulation/control': () =>
+        jsonResponse({
+          status: 'AUDIT_DEGRADED',
+          engine_state: 'PAUSED',
+          message:
+            "Action 'PAUSE' was executed on the simulation engine, but its outcome could not be written to the operator-action journal.",
+          audit: {
+            status: 'FAILED',
+            phase: 'RESULT',
+            correlation_id: 'c0ffee',
+            action_executed: true,
+            error: 'the journal could not be opened',
+          },
+        }),
+    });
+    const user = userEvent.setup();
+    const { container } = render(<SimulationView />);
+
+    await user.click(screen.getByRole('button', { name: 'PAUSE' }));
+    await user.click(screen.getByRole('button', { name: /CONFIRM & EXECUTE/ }));
+
+    await waitFor(() => expect(screen.getByText('[AUDIT_DEGRADED]')).toBeInTheDocument());
+    // A warning, not a success: the plant moved and the trail has a gap, so
+    // the operator has to see that before repeating the command.
+    const banner = container.querySelector('[data-tone]');
+    expect(banner).toHaveAttribute('data-tone', 'degraded');
+    expect(banner).toHaveAttribute('data-audit-status', 'FAILED');
+  });
+
+  it('shows a failure when the command was refused and could not be recorded', async () => {
+    installFetchMock({
+      '/api/v1/overview': () => jsonResponse(CONNECTED_TELEMETRY),
+      '/api/v1/info': () => jsonResponse(HEALTHY_SYSTEM_INFO),
+      '/api/v1/simulation/control': () =>
+        jsonResponse(
+          {
+            detail: {
+              action: 'PAUSE',
+              status: 'AUDIT_UNAVAILABLE',
+              message:
+                "Action 'PAUSE' was refused: the operator-action journal could not record the intent, so the simulation engine was not touched.",
+              audit: {
+                status: 'FAILED',
+                phase: 'INTENT',
+                correlation_id: 'c0ffee',
+                action_executed: false,
+                error: 'the journal could not be opened',
+              },
+            },
+          },
+          503,
+        ),
+    });
+    const user = userEvent.setup();
+    const { container } = render(<SimulationView />);
+
+    await user.click(screen.getByRole('button', { name: 'PAUSE' }));
+    await user.click(screen.getByRole('button', { name: /CONFIRM & EXECUTE/ }));
+
+    await waitFor(() => expect(screen.getByText('[AUDIT_UNAVAILABLE]')).toBeInTheDocument());
+    // Nothing ran, so this is a failure and not the warning of an
+    // executed-but-unrecorded action.
+    const banner = container.querySelector('[data-tone]');
+    expect(banner).toHaveAttribute('data-tone', 'failure');
+    expect(banner).toHaveAttribute('data-audit-status', 'FAILED');
+  });
+
   it('offers a start and a stop for the engine lifecycle', async () => {
     const mock = installFetchMock({
       '/api/v1/overview': () => jsonResponse(CONNECTED_TELEMETRY),

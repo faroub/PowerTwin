@@ -32,6 +32,7 @@ from backend.app.core.operator_journal import (
     get_operator_journal,
     set_operator_journal,
 )
+from backend.app.simulation.exceptions import SimulationError
 from backend.app.simulation.fault_injection import (
     FaultEventSpec,
     FaultInjectionEngine,
@@ -664,6 +665,294 @@ class TestEveryRequiredCategoryIsRecorded:
         assert len(rejected) == 1
         assert rejected[0].outcome == "REJECTED"
         assert rejected[0].details["reason"] == "INVALID_SPEED_FACTOR"
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+
+# --------------------------------------------------------------------------- #
+# The control path and its trail
+# --------------------------------------------------------------------------- #
+
+
+def _operator_headers(client: TestClient, dev_test_password: str) -> dict[str, str]:
+    """Log in as the development operator and return the session header."""
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "engineer", "password": dev_test_password},
+    )
+    assert login.status_code == 200, login.text
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+def _attach_reference_plant(client: TestClient) -> None:
+    """Attach the reference plant to the runtime of the application."""
+    factory = PlantTopologyFactory()
+    plant = factory.build_plant(factory.load_config_from_yaml("configs/reference_10mw_20mwh.yaml"))
+    get_simulation_runtime(app=client.app).attach_plant(plant)
+
+
+class TestTheControlPathKeepsItsTrail:
+    """A control command writes an intent before it acts and an outcome after.
+
+    A command that cannot be recorded must not look like a command that
+    succeeded, and a command whose record failed must never hide the fact
+    that the plant moved.
+    """
+
+    def test_a_command_leaves_an_intent_and_an_outcome(
+        self, client: TestClient, dev_test_password: str, tmp_path: Path
+    ) -> None:
+        """The trail holds both halves of the command, tied together."""
+        journal = _journal(tmp_path)
+        set_operator_journal(client.app, journal)
+        _attach_reference_plant(client)
+        headers = _operator_headers(client, dev_test_password)
+
+        response = client.post(
+            "/api/v1/simulation/control", json={"action": "PAUSE"}, headers=headers
+        )
+        assert response.status_code == 200
+
+        body = response.json()
+        assert body["status"] == "SUCCESS"
+        assert body["audit"]["status"] == "RECORDED"
+        assert body["audit"]["phase"] == "RESULT"
+        assert body["audit"]["action_executed"] is True
+        assert response.headers["X-Audit-Status"] == "RECORDED"
+
+        entries = [entry for entry in journal.read() if entry.action == "SIMULATION_PAUSE"]
+        assert [entry.outcome for entry in entries] == ["INTENT", "SUCCESS"]
+        assert entries[0].details["correlation_id"] == entries[1].details["correlation_id"]
+        assert entries[0].details["correlation_id"] == body["audit"]["correlation_id"]
+        assert journal.verify().ok is True
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+    def test_a_command_is_refused_when_the_intent_cannot_be_recorded(
+        self,
+        client: TestClient,
+        dev_test_password: str,
+        failing_journal: Any,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The engine is not touched when the intent cannot be recorded.
+
+        A command whose attempt is not recorded at all is worse than one that
+        was never made: the trail would show nothing and the operator would
+        not know whether the plant moved.
+        """
+        _attach_reference_plant(client)
+        headers = _operator_headers(client, dev_test_password)
+
+        # The failing journal is bound **after** the login, because the login
+        # writes its own authentication event to the journal. Bound before it,
+        # that event would consume the write this test wants to fail.
+        journal = failing_journal("INTENT")
+        set_operator_journal(client.app, journal)
+
+        runtime = get_simulation_runtime(app=client.app)
+        before = runtime.status()
+
+        with caplog.at_level(logging.ERROR):
+            response = client.post(
+                "/api/v1/simulation/control",
+                json={"action": "STEP", "steps": 5},
+                headers=headers,
+            )
+
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert detail["status"] == "AUDIT_UNAVAILABLE"
+        assert detail["audit"]["status"] == "FAILED"
+        assert detail["audit"]["phase"] == "INTENT"
+        assert detail["audit"]["action_executed"] is False
+        assert response.headers["X-Audit-Status"] == "FAILED"
+
+        # The engine was not touched: the clock did not move and the state
+        # of the plant is the one it had before the request.
+        after = runtime.status()
+        assert after["current_tick"] == before["current_tick"]
+        assert after["status"] == before["status"]
+
+        assert journal.degraded is True
+        assert journal.last_error is not None
+        assert journal.read() == []
+
+        errors = [
+            record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR
+        ]
+        assert any("could not be recorded" in message for message in errors)
+        assert any("AUDIT_UNAVAILABLE" in message or "refused" in message for message in errors)
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+    def test_an_executed_command_reports_a_degraded_result(
+        self,
+        client: TestClient,
+        dev_test_password: str,
+        failing_journal: Any,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """The command ran, so the answer says so — and says the trail has a gap.
+
+        The answer is a 200 on purpose: the action really did execute, and a
+        5xx would make a well-behaved client repeat it, which would advance
+        the simulation a second time.
+        """
+        _attach_reference_plant(client)
+        headers = _operator_headers(client, dev_test_password)
+
+        # Bound after the login, so that the write this test fails is the
+        # outcome of this command. The login's own authentication event is
+        # not part of it.
+        journal = failing_journal("RESULT")
+        set_operator_journal(client.app, journal)
+
+        runtime = get_simulation_runtime(app=client.app)
+        before = runtime.status()["current_tick"]
+
+        with caplog.at_level(logging.ERROR):
+            response = client.post(
+                "/api/v1/simulation/control",
+                json={"action": "STEP", "steps": 5},
+                headers=headers,
+            )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "AUDIT_DEGRADED"
+        assert body["status"] != "SUCCESS"
+        assert body["audit"]["status"] == "FAILED"
+        assert body["audit"]["phase"] == "RESULT"
+        assert body["audit"]["action_executed"] is True
+        assert response.headers["X-Audit-Status"] == "FAILED"
+        assert "executed" in body["message"]
+        assert "gap" in body["message"]
+
+        # The engine did move, even though the outcome was not recorded.
+        assert runtime.status()["current_tick"] == before + 5
+
+        # The trail holds the intent of this command and nothing else, so
+        # the gap is observable in the file itself. The journal is shared
+        # with the other writers of the platform, so the entries of this
+        # command are the ones of its action.
+        entries = [entry for entry in journal.read() if entry.action == "SIMULATION_STEP"]
+        assert [entry.outcome for entry in entries] == ["INTENT"]
+        assert journal.verify().ok is True
+        assert journal.degraded is True
+
+        errors = [
+            record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR
+        ]
+        assert any("could not be recorded" in message for message in errors)
+        assert any("audit trail has a gap" in message for message in errors)
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+    def test_a_refusal_whose_record_fails_keeps_its_own_status(
+        self, client: TestClient, dev_test_password: str, failing_journal: Any
+    ) -> None:
+        """The reason the command was refused survives the audit failure."""
+        get_simulation_runtime(app=client.app).drop()
+        headers = _operator_headers(client, dev_test_password)
+
+        # Bound after the login: the refusal record is then the write this
+        # test fails.
+        journal = failing_journal("REJECTION")
+        set_operator_journal(client.app, journal)
+
+        response = client.post(
+            "/api/v1/simulation/control", json={"action": "PAUSE"}, headers=headers
+        )
+
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert detail["status"] == "NOT_CONNECTED"
+        assert detail["audit"]["status"] == "FAILED"
+        assert detail["audit"]["phase"] == "REJECTION"
+        assert detail["audit"]["action_executed"] is False
+        assert "NOT_CONNECTED" in detail["message"]
+        assert "could not be written" in detail["message"]
+        assert response.headers["X-Audit-Status"] == "FAILED"
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+    def test_a_failed_execution_is_recorded_as_a_failed_outcome(
+        self,
+        client: TestClient,
+        dev_test_password: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A command the engine refuses is an outcome, and it is recorded as one."""
+        journal = _journal(tmp_path)
+        set_operator_journal(client.app, journal)
+        _attach_reference_plant(client)
+        headers = _operator_headers(client, dev_test_password)
+
+        runtime = get_simulation_runtime(app=client.app)
+
+        def refusing_step(_num_ticks: int = 1) -> list[str]:
+            raise SimulationError("the engine refused the batch")
+
+        monkeypatch.setattr(runtime, "step", refusing_step)
+
+        response = client.post(
+            "/api/v1/simulation/control",
+            json={"action": "STEP", "steps": 5},
+            headers=headers,
+        )
+        assert response.status_code == 500
+
+        detail = response.json()["detail"]
+        assert detail["status"] == "EXECUTION_FAILED"
+        assert detail["audit"]["status"] == "RECORDED"
+        assert detail["audit"]["phase"] == "RESULT"
+        assert detail["audit"]["action_executed"] is True
+
+        entries = [entry for entry in journal.read() if entry.action == "SIMULATION_STEP"]
+        assert [entry.outcome for entry in entries] == ["INTENT", "FAILURE"]
+        assert entries[1].details["reason"] == "ENGINE_ERROR"
+
+        get_simulation_runtime(app=client.app).drop()
+        journal.close()
+
+    def test_the_correlation_id_joins_the_answer_the_trail_and_the_log(
+        self,
+        client: TestClient,
+        dev_test_password: str,
+        failing_journal: Any,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """One id ties the answer, the trail and the log line together."""
+        _attach_reference_plant(client)
+        headers = _operator_headers(client, dev_test_password)
+
+        # Bound after the login, so that the write this test fails is the
+        # outcome of this command.
+        journal = failing_journal("RESULT")
+        set_operator_journal(client.app, journal)
+
+        with caplog.at_level(logging.ERROR):
+            response = client.post(
+                "/api/v1/simulation/control",
+                json={"action": "STEP", "steps": 5},
+                headers=headers,
+            )
+
+        correlation_id = response.json()["audit"]["correlation_id"]
+        entries = [entry for entry in journal.read() if entry.action == "SIMULATION_STEP"]
+        assert len(entries) == 1
+        assert entries[0].details["correlation_id"] == correlation_id
+        errors = [
+            record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR
+        ]
+        assert any(correlation_id in message for message in errors)
 
         get_simulation_runtime(app=client.app).drop()
         journal.close()

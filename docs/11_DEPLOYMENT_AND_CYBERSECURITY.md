@@ -215,6 +215,18 @@ answer a warranty or dispute question. Copy the file off the host if the
 trail has to survive the loss of the disk.
 
 The boundary worth knowing about is that a journal write that **fails** is
+handled differently depending on who was writing. The **simulation-control
+path** fails closed for the intent and degrades for the outcome: it writes the
+intent to act *before* the engine is touched, so a journal that cannot take
+the intent **refuses the command** and the plant does not move
+(`503`, `status="AUDIT_UNAVAILABLE"`); if only the outcome cannot be written,
+the action has already happened and cannot be undone, so the answer is `200`
+with `status="AUDIT_DEGRADED"` and an `X-Audit-Status: FAILED` header rather
+than a `5xx` that would make a client repeat the command and advance the plant
+twice. A monitor must therefore read the body `status`, the `audit.status`
+block or the `X-Audit-Status` header — the HTTP status code alone does not
+show the degraded case. The **other** writers — authentication events,
+configuration changes, setpoint commands and fault injection — stay
 fail-open: the error is logged as an error, the journal marks itself
 `degraded` and exposes the message, but the action is not rolled back and the
 entry is not written later, so the trail has a gap. A simulation action cannot

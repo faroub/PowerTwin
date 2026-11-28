@@ -143,6 +143,24 @@ that two applications cannot write two trails, and it is always on because
 `AGENTS.md` §2.10 requires the record. Commands and setpoint changes,
 configuration changes, authentication events, faults and the operator's own
 actions — including the ones that were refused — all flow through it.
+
+**The simulation-control path fails closed for the intent and degrades for
+the outcome.** A control action used to be written to the journal *after* the
+engine had already been touched, and a write that failed was only logged — so
+the endpoint answered `200` with `status="SUCCESS"` while the trail had a
+gap. The control path now runs a durable **intent/result sequence**
+(`backend/app/core/audit_sequence.py`): the intent to act is written before
+the engine is touched, the outcome afterwards, and the two share one
+`correlation_id`. An intent that cannot be recorded **refuses the command**
+and the plant does not move (`503`, `status="AUDIT_UNAVAILABLE"`); an
+outcome that cannot be recorded is reported as `200` with
+`status="AUDIT_DEGRADED"`, because the action cannot be undone and a `5xx`
+would make a client repeat a `STEP` and advance the plant a second time. The
+signal is the body `status`, the additive `audit` block and the
+`X-Audit-Status` header, and the HMI renders the degraded case as an amber
+warning rather than a green banner. The other four journal writers keep the
+fail-open behaviour; `docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.9 says which
+is which.
 `tests/test_operator_journal.py` covers the properties a warranty or dispute
 analysis relies on.
 

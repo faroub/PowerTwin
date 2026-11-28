@@ -53,6 +53,12 @@ The HMI provides operators and test engineers with real-time plant visibility, i
 ### 2.6 Scenario Runner & Engine Control View
 - Controls for central simulation engine: `Play`, `Pause`, `Single Step (+10ms)`, `Reset`, `Speed Slider (0.1x - 100x)`.
 - Scenario file picker and progress timeline display.
+- Every control action is confirmed before it is dispatched.
+- The feedback banner has **three** tones, and the tone follows the state of the audit trail of the command, not only the outcome of the command:
+  - **green** — the action was executed *and* its outcome was recorded in the operator-action journal (`status="SUCCESS"`, `audit.status="RECORDED"`);
+  - **amber** — the action was executed but its outcome could **not** be recorded (`status="AUDIT_DEGRADED"`, `audit.status="FAILED"`, `audit.action_executed=true`). The plant moved and the trail has a gap, so the banner says not to repeat the action without checking the engine state first;
+  - **red** — the command was refused or failed, including a refusal whose own record could not be written (`audit.action_executed=false`). A refusal is never presented as a success.
+- A degraded action is **never** rendered as a success, and the banner carries the `data-status` and `data-audit-status` attributes so the state is asserted by the tests rather than by the inline colour.
 
 ### 2.7 Plant Configuration View
 - Read-only screen that publishes the plant the platform is **actually running**: its identity, its rated power and energy, the topology configuration file it was built from, and the inventory of its equipment.
