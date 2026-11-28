@@ -188,10 +188,21 @@ function replyTo(
         factor < MIN_SPEED_FACTOR ||
         factor > MAX_SPEED_FACTOR
       ) {
+        // The backend sends a structured detail for a refusal: the reason,
+        // the offending value and the state of the audit trail. The mock
+        // sends the same shape, so a spec cannot pass against a mock that
+        // answers differently from the platform.
         return {
           status: 400,
           body: {
-            detail: `SET_SPEED action requires a 'speed_factor' between ${MIN_SPEED_FACTOR} and ${MAX_SPEED_FACTOR}; ${factor} was received.`,
+            detail: {
+              action: 'SET_SPEED',
+              status: 'INVALID_SPEED_FACTOR',
+              message: `SET_SPEED action requires a 'speed_factor' between ${MIN_SPEED_FACTOR} and ${MAX_SPEED_FACTOR}; ${factor} was received.`,
+              speed_factor: factor,
+              minimum: MIN_SPEED_FACTOR,
+              maximum: MAX_SPEED_FACTOR,
+            },
           },
         };
       }
@@ -203,6 +214,12 @@ function replyTo(
         status: 'SUCCESS',
         engine_state: state.engineState,
         message: `The action ${action ?? 'unknown'} was executed.`,
+        audit: {
+          status: 'RECORDED',
+          phase: 'RESULT',
+          correlation_id: `mock-${action ?? 'unknown'}`,
+          action_executed: true,
+        },
       },
     };
   }

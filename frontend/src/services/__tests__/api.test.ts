@@ -216,6 +216,91 @@ describe('Simulation Control Dispatch', () => {
     expect(result.message).toBe('The action was rejected.');
   });
 
+  it('does not report a degraded audit trail as a success', async () => {
+    installFetchMock({
+      '/api/v1/simulation/control': () =>
+        jsonResponse({
+          status: 'AUDIT_DEGRADED',
+          engine_state: 'PAUSED',
+          message:
+            "Action 'PAUSE' was executed on the simulation engine, but its outcome could not be written to the operator-action journal.",
+          audit: {
+            status: 'FAILED',
+            phase: 'RESULT',
+            correlation_id: 'c0ffee',
+            action_executed: true,
+            error: 'the journal could not be opened',
+          },
+        }),
+    });
+
+    const result = await dispatchSimulationControl('PAUSE');
+
+    // The action really did run, so the plant moved and the command must
+    // not be repeated. It is still not a success: the trail has a gap.
+    expect(result.success).toBe(false);
+    expect(result.status).toBe('AUDIT_DEGRADED');
+    expect(result.engine_state).toBe('PAUSED');
+    expect(result.audit?.status).toBe('FAILED');
+    expect(result.audit?.phase).toBe('RESULT');
+    expect(result.audit?.action_executed).toBe(true);
+  });
+
+  it('reports a command refused because its intent could not be recorded', async () => {
+    installFetchMock({
+      '/api/v1/simulation/control': () =>
+        jsonResponse(
+          {
+            detail: {
+              action: 'PAUSE',
+              status: 'AUDIT_UNAVAILABLE',
+              message:
+                "Action 'PAUSE' was refused: the operator-action journal could not record the intent, so the simulation engine was not touched.",
+              audit: {
+                status: 'FAILED',
+                phase: 'INTENT',
+                correlation_id: 'c0ffee',
+                action_executed: false,
+                error: 'the journal could not be opened',
+              },
+            },
+          },
+          503,
+        ),
+    });
+
+    const result = await dispatchSimulationControl('PAUSE');
+
+    expect(result.success).toBe(false);
+    // Not "NOT_CONNECTED": the engine was there, the journal was not.
+    expect(result.status).toBe('AUDIT_UNAVAILABLE');
+    expect(result.audit?.phase).toBe('INTENT');
+    expect(result.audit?.action_executed).toBe(false);
+  });
+
+  it('reports a refused command by the reason the backend gives', async () => {
+    installFetchMock({
+      '/api/v1/simulation/control': () =>
+        jsonResponse(
+          {
+            detail: {
+              action: 'STEP',
+              status: 'INVALID_STEP_COUNT',
+              message: "STEP action requires a 'steps' value between 1 and 1000; 0 was received.",
+              steps: 0,
+              maximum: 1000,
+            },
+          },
+          400,
+        ),
+    });
+
+    const result = await dispatchSimulationControl('STEP', { steps: 0 });
+
+    expect(result.success).toBe(false);
+    expect(result.status).toBe('INVALID_STEP_COUNT');
+  });
+
   it('reports a disconnection when the backend cannot be reached', async () => {
     installFetchMock({
       '/api/v1/simulation/control': () => {

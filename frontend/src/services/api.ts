@@ -40,11 +40,26 @@ export interface PlantOverviewData {
   wall_clock_time_str: string;
 }
 
+/** The state of the audit trail of one control command.
+ *
+ * The backend writes the intent of a command before it acts and the outcome
+ * after. `FAILED` means one of those two records is missing, so the command
+ * must never be reported as a plain success.
+ */
+export interface ControlAudit {
+  status: 'RECORDED' | 'FAILED';
+  phase: 'INTENT' | 'RESULT' | 'REJECTION';
+  correlation_id: string;
+  action_executed: boolean;
+  error?: string | null;
+}
+
 export interface ControlResponse {
   success: boolean;
   status: string;
   engine_state?: string;
   message: string;
+  audit?: ControlAudit;
 }
 
 export interface SystemInfo {
@@ -506,17 +521,32 @@ export async function dispatchSimulationControl(  action: string,
     const data = await res.json();
 
     if (res.status === 200) {
+      // A 200 does not mean the command succeeded: the backend answers 200
+      // with `AUDIT_DEGRADED` when the action was executed but its outcome
+      // could not be written to the journal. Such a command is **not** a
+      // success, and repeating it would move the plant a second time.
+      const status = data.status || 'SUCCESS';
+      const audit: ControlAudit | undefined = data.audit;
+      const auditFailed = audit?.status === 'FAILED';
       return {
-        success: true,
-        status: data.status || 'SUCCESS',
+        success: status === 'SUCCESS' && !auditFailed,
+        status,
         engine_state: data.engine_state,
         message: data.message || 'Action executed successfully.',
+        audit,
       };
     } else if (res.status === 503) {
+      // A 503 carries two meanings: no engine is connected, or the journal
+      // could not record the intent of the command, so the command was
+      // refused. The body tells them apart; an older backend that sends no
+      // status is read as the engine being absent.
+      const detail = data.detail;
+      const audit: ControlAudit | undefined = detail?.audit;
       return {
         success: false,
-        status: 'NOT_CONNECTED',
-        message: data.detail?.message || 'Simulation engine is not connected.',
+        status: detail?.status || 'NOT_CONNECTED',
+        message: detail?.message || 'Simulation engine is not connected.',
+        audit,
       };
     } else if (res.status === 401 || res.status === 403) {
       return {
@@ -525,16 +555,19 @@ export async function dispatchSimulationControl(  action: string,
         message: 'Authentication / permission required for simulation control.',
       };
     } else {
+      const detail = data.detail;
+      const audit: ControlAudit | undefined = detail?.audit;
       return {
         success: false,
-        status: 'FAILED',
         // A refused command states why it was refused, and the reason is
         // part of the detail. The backend sends it as a plain string for a
         // validation refusal and as an object for the rest, and the operator
         // must see which one they got.
+        status: detail?.status || 'FAILED',
         message:
-          data.detail?.message ||
-          (typeof data.detail === 'string' ? data.detail : 'Failed to execute control action.'),
+          detail?.message ||
+          (typeof detail === 'string' ? detail : 'Failed to execute control action.'),
+        audit,
       };
     }
   } catch {
