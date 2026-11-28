@@ -792,13 +792,27 @@ trail included — without a word. The call now passes
 `tests/test_ci_scripts.py::test_the_migration_environment_leaves_the_application_loggers_alone`
 fails if it ever regresses.
 
-*Residual limitation.* A journal write that fails is **fail-open**: the
-error is logged, the journal marks itself degraded, and the action is *not*
-rolled back. This is deliberate — a simulation action cannot be rolled back,
-and failing closed would make the whole plant uncontrollable the moment the
-disk fills — but it means a degraded journal has a gap in its trail. The
-degraded flag and the last error are exposed on the journal for that reason.
-It is recorded in `docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.9.
+*Residual limitation.* A journal write that fails is **fail-open** for
+every writer **except** the simulation-control path: the error is logged, the
+journal marks itself degraded, and the action is *not* rolled back. This is
+deliberate — a simulation action cannot be rolled back, and failing closed
+would make the whole plant uncontrollable the moment the disk fills — but it
+means a degraded journal has a gap in its trail. The degraded flag and the
+last error are exposed on the journal for that reason.
+
+The simulation-control path is the exception, because it is the one place
+where a control action can be withheld before it happens. It writes the
+**intent** to act before the engine is touched and the **outcome** after
+(`backend/app/core/audit_sequence.py`). An intent that cannot be recorded
+**refuses the command** — the plant does not move and the answer is `503`
+with `status="AUDIT_UNAVAILABLE"`. An outcome that cannot be recorded is
+reported as `200` with `status="AUDIT_DEGRADED"`, because the action has
+already happened and a `5xx` would make a client repeat it and advance the
+plant twice; the signal is the body `status`, the `audit` block and the
+`X-Audit-Status` header, and the HMI shows an amber banner. The other four
+writers — authentication events, configuration changes, setpoint commands and
+fault injection — keep the fail-open behaviour. It is recorded in
+`docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.9.
 
 ### F-10 — LOW — RESOLVED — The illustrative parameters carry a schema marker and a test
 
