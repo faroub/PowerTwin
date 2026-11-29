@@ -32,7 +32,7 @@ To prevent implicit execution order dependencies and race conditions, each tick 
 3. **Phase 3: Actuators & Power Conversion**: Update PCS inverter switching/dispatch outputs, transformer tap positions, and switchgear breaker states.
 4. **Phase 4: Physical Battery Dynamics**: Calculate battery equivalent circuit voltages, currents, state-of-charge, Joule heating, and thermal diffusion equations.
 5. **Phase 5: Balance of Plant & Thermal Controls**: Calculate HVAC heat extraction, auxiliary container power draw, and total net POI power flow.
-6. **Phase 6: State Snapshot & Telemetry Dispatch**: Capture engine state snapshot, check alarm thresholds, and stream telemetry to TimescaleDB and HMI WebSockets.
+6. **Phase 6: State Snapshot & Telemetry Dispatch**: Capture engine state snapshot, check alarm thresholds, and stream telemetry to TimescaleDB. The HMI is served the same telemetry over **HTTP polling** (2 s on `/api/v1/overview`); there is no WebSocket channel to stream to.
 
 ---
 

@@ -34,6 +34,17 @@ The PowerTwin development roadmap spans five phased releases, prioritizing core 
 +-------------------------------------------------------------------------------+
 ```
 
+**This breakdown is the plan of record, not a status report.** The per-feature
+status — what is implemented, what is a library-level primitive, and what is
+not implemented at all — lives in
+`docs/POWER_TWIN_IMPLEMENTATION_STATUS.md`. Three milestones below are named
+for deliverables that **have not been delivered**: Milestone 1.4 (deterministic
+*replay*; what exists is snapshot serialization and restore — see
+`docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.7), Milestone 2.3 (the WebSocket
+half; the platform is HTTP-polling only — §4.23) and Milestone 3.3 (DNP3 and
+SunSpec; neither appears anywhere in the source — §2.4 of
+`docs/02_SOFTWARE_ARCHITECTURE.md`).
+
 ### Phase 1: Core Engine, Basic Physics & Standardized Interfaces
 - **Milestone 1.1**: Central tick-driven simulation clock, execution DAG engine, and state snapshot serializer.
 - **Milestone 1.2**: Core equivalent circuit battery models (cell/rack/container electro-thermal equations).

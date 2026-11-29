@@ -14,7 +14,7 @@ PowerTwin provides three deployment profile configuration templates:
 
 | Port | Protocol | Boundary | Purpose |
 | :--- | :--- | :--- | :--- |
-| `8000` | HTTP / WebSocket | Internal / DMZ | FastAPI REST API & Telemetry Streaming |
+| `8000` | HTTP | Internal / DMZ | FastAPI REST API (16 operations, no WebSocket route) |
 | `5173` / `80` | HTTP | DMZ | Industrial React Web HMI |
 | `5432` | PostgreSQL | Private DB Subnet | TimescaleDB Historian Storage |
 | `5020` | Modbus TCP | Isolated Loopback (`127.0.0.1`) | CIL Protocol Gateway |

@@ -17,18 +17,18 @@ PowerTwin is packaged and deployed as a multi-container microservice application
 ```
 
 ### 1.1 Service Decomposition
-- **`backend`**: Python 3.12+ FastAPI app hosting simulation engine, API endpoints, WebSocket gateway, and protocol servers. Runs as non-root user `powertwin`.
-- **`frontend`**: Nginx web server serving compiled React/TypeScript static build and proxying API/WS requests to `backend`.
+- **`backend`**: Python 3.12+ FastAPI app hosting the simulation engine, the REST API and the Modbus TCP protocol server. Runs as non-root user `powertwin`. **There is no WebSocket gateway** — the API registers 16 HTTP operations and no WebSocket route at all.
+- **`frontend`**: Nginx web server serving the compiled React/TypeScript static build and proxying `/api/` and `/health` to `backend`. There is no WebSocket location and no `Upgrade` handling in the shipped nginx configuration.
 - **`timescaledb`**: TimescaleDB container for time-series metrics and audit persistence.
-- **`redis`**: In-memory message broker for high-throughput WebSocket broadcast decoupling.
+- There is **no `redis` service**: `docker-compose.yml` defines `timescaledb`, `migrate`, `backend` and `frontend` and nothing else, and no Redis client appears anywhere in the source. The HMI reaches the platform over HTTP polling (2 s on `/api/v1/overview`, 5 s on `/health`), so there is no broadcast layer to decouple.
 
 ---
 
 ## 2. Network Isolation & Binding Policies
 
 To enforce Safety Rule **SR-003** and **SR-012**:
-1. **Internal Container Network**: `timescaledb` and `redis` services bind exclusively to an isolated internal Docker bridge network (`powertwin_internal`) with zero exposed host ports.
-2. **Local Interface Binding**: In development and simulation-only modes, the backend binds API and WebSocket listeners strictly to `127.0.0.1` or the container internal gateway. Production deployments bind to `127.0.0.1` or an explicit documented trusted host; `0.0.0.0` (all interfaces) is rejected at startup by the safety invariants.
+1. **Internal Container Network**: the `timescaledb` service binds exclusively to an isolated internal Docker bridge network with zero exposed host ports.
+2. **Local Interface Binding**: In development and simulation-only modes, the backend binds its HTTP listener strictly to `127.0.0.1` or the container internal gateway. Production deployments bind to `127.0.0.1` or an explicit documented trusted host; `0.0.0.0` (all interfaces) is rejected at startup by the safety invariants.
 3. **Hardware Network Separation**: Physical network interfaces connected to field networks (if ever authorized in future phases) must reside on isolated physical NICs completely segregated from the application management network.
 
 ---
@@ -36,7 +36,7 @@ To enforce Safety Rule **SR-003** and **SR-012**:
 ## 3. Cybersecurity & Access Control
 
 ### 3.1 Authentication & Role-Based Access Control (RBAC)
-- All REST and WebSocket requests require JWT Bearer tokens or API Keys.
+- All REST requests require JWT Bearer tokens or API Keys. (There are no WebSocket requests: the platform exposes no WebSocket endpoint.)
 - Three user roles are defined:
   - `Viewer`: Read-only telemetry, SLD, and dashboard view. Cannot submit control setpoints or alter simulation state.
   - `Operator`: Can submit active/reactive setpoints, execute play/pause/step simulation commands, and acknowledge alarms.
