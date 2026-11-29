@@ -1,4 +1,9 @@
 # PowerTwin Development Configuration Template
+#
+# This is a **template**: no running plant loads it. The plant that runs is
+# built from `configs/reference_10mw_20mwh.yaml` or from the topology named by
+# `TOPOLOGY_CONFIG_PATH`. Copy it as a starting point for a deployment's own
+# configuration and keep every safety setting below at its stated value.
 project_name: "PowerTwin BESS Simulator (Dev)"
 environment: "development"
 debug: true
@@ -11,8 +16,27 @@ safety:
   automatic_device_discovery_enabled: false
 
 server:
-  host: "0.0.0.0"
+  # The writable API stays on the loopback interface. A host run that binds
+  # every interface exposes the control API to the whole network, which the
+  # safety rules forbid (AGENTS.md §2.12).
+  #
+  # The container is a different case and is left alone: the backend image
+  # binds every interface *inside* the container and Compose publishes the
+  # port to `127.0.0.1` on the host, so that bind never reaches a host
+  # network.
+  host: "127.0.0.1"
   port: 8000
+
+# The CIL Modbus TCP gateway is a **standalone** component. The application
+# never constructs it and never starts it: `PROTOCOL_GATEWAY_ENABLED` only
+# decides whether a gateway that an operator or a test starts on purpose
+# opens its listener. It stays off here, it binds loopback, and the external
+# controller write path is a second, separate enablement that also stays off.
+protocol_gateway:
+  enabled: false
+  host: "127.0.0.1"
+  port: 5020
+  allow_external_writes: false
 
 database:
   server: "localhost"
