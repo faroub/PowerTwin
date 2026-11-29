@@ -47,6 +47,11 @@ logger = logging.getLogger(__name__)
 # Key used by the application to hold the runtime on ``app.state``.
 SIMULATION_RUNTIME_KEY = "simulation_runtime"
 
+#: How long the runtime waits for the execution thread to finish when it stops
+#: it. A stop that does not finish within this window is reported as a failure
+#: rather than as a completed stop.
+RUNNER_STOP_TIMEOUT_S = 5.0
+
 
 class SimulationRuntime:
     """App-scoped container for the plant, engine and continuous-run runner.
@@ -118,12 +123,32 @@ class SimulationRuntime:
             self.active_plant = None
 
     def _stop_runner(self) -> None:
-        """Stop the execution thread without touching the plant or engine."""
+        """Stop the execution thread without touching the plant or engine.
+
+        The answer of the runner is handled explicitly: a thread that
+        outlived the timeout is reported as an anomaly rather than discarded.
+        The runner is detached anyway — this is the teardown path, and the
+        leftover thread is a daemon that ends as soon as the tick it is in
+        has finished.
+        """
         if self.runner is not None:
+            runner = self.runner
             try:
-                self.runner.stop_with_timeout(timeout_s=5.0)
-            except Exception as err:
-                logger.warning("Could not stop the simulation runner: %s", err)
+                stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
+            except Exception:
+                # The teardown continues: the plant is detached either way.
+                # The failure is recorded with its traceback rather than
+                # swallowed, because a runner that could not be stopped is an
+                # anomaly the operator has to see.
+                logger.exception("Could not stop the simulation runner")
+            else:
+                if not stopped:
+                    logger.error(
+                        "The simulation execution thread did not stop within %.1f s; it is "
+                        "still finishing the tick it is in. The runner is detached anyway: "
+                        "the thread ends as soon as that tick is done.",
+                        RUNNER_STOP_TIMEOUT_S,
+                    )
             self.runner = None
         self.fault_engine = None
 
@@ -162,12 +187,28 @@ class SimulationRuntime:
         clock is frozen when the caller observes it: a stop is final, and the
         engine is left in the stopped state rather than in a state a tick that
         was in flight has changed afterwards.
+
+        Raises:
+            SimulationError: When the execution thread did not finish within
+                the timeout. The run is then **not** stopped, and the caller
+                must not treat it as a completed stop.
         """
         with self._lock:
             runner = self.runner
         if runner is None:
             return
-        runner.stop_with_timeout(timeout_s=5.0)
+        stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
+        if not stopped:
+            logger.error(
+                "The simulation execution thread did not stop within %.1f s; the run is not "
+                "stopped and its thread is still alive.",
+                RUNNER_STOP_TIMEOUT_S,
+            )
+            raise SimulationError(
+                "The simulation execution thread did not stop within "
+                f"{RUNNER_STOP_TIMEOUT_S:.0f} s. The run is not stopped: its thread is still "
+                "alive."
+            )
 
     def single_step(self) -> list[str]:
         """Execute exactly one simulation tick and return the executed tasks."""
@@ -184,6 +225,12 @@ class SimulationRuntime:
         clock advances by exactly ``num_ticks`` ticks and no tick of the loop
         can be counted against the batch. The engine is left in the paused
         state: a step advances the simulation, it does not continue it.
+
+        Raises:
+            SimulationError: When the execution thread did not finish within
+                the timeout. The batch is refused in that case: a loop that is
+                still ticking would interleave with the batch, and the clock
+                would advance by more than ``num_ticks`` ticks.
         """
         with self._lock:
             engine = self.engine
@@ -191,11 +238,19 @@ class SimulationRuntime:
             raise SimulationError("No engine attached; a plant must be attached before step.")
         # Stop the continuous loop thread before a direct batch so the tick
         # boundary stays deterministic outside of the run loop.
-        if self.runner is not None and self.runner.is_running:
-            try:
-                self.runner.stop_with_timeout(timeout_s=5.0)
-            except Exception as err:  # noqa: BLE001
-                logger.warning("Could not stop the execution loop: %s", err)
+        if self.runner is not None and (self.runner.is_running or self.runner.is_thread_alive):
+            stopped = self.runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
+            if not stopped:
+                logger.error(
+                    "The simulation execution thread did not stop within %.1f s; the step "
+                    "batch is refused because the loop would have interleaved with it.",
+                    RUNNER_STOP_TIMEOUT_S,
+                )
+                raise SimulationError(
+                    "The simulation execution thread did not stop within "
+                    f"{RUNNER_STOP_TIMEOUT_S:.0f} s, so the step batch was refused: the loop "
+                    "would have interleaved with it."
+                )
         return engine.step(num_ticks) or []
 
     def set_speed_factor(self, multiplier: float) -> None:
@@ -267,22 +322,37 @@ class SimulationRuntime:
         assert engine is not None, "runtime has a runner but no attached engine"
 
         state_str = engine.state.value if hasattr(engine.state, "value") else str(engine.state)
+        # A run is not finished while its execution thread is alive. The run
+        # flag says that the loop was asked to run and has not been stopped;
+        # the thread says that it is still executing the tick it is in. A
+        # status that reported the flag alone would call a run that is still
+        # ticking a stopped run.
+        run_flag = runner is not None and runner.is_running
+        thread_alive = runner is not None and runner.is_thread_alive
+        message = f"Simulation engine is in state '{state_str}'."
+        if thread_alive and not run_flag:
+            message = (
+                f"Simulation engine is in state '{state_str}'; the execution thread is still "
+                "finishing the tick it is in, so the run has not finished."
+            )
         return {
             "status": state_str,
             "mode": "SIMULATION_ONLY",
             "current_tick": engine.clock.total_steps,
-            "is_running": runner is not None and runner.is_running,
+            "is_running": run_flag or thread_alive,
             # The factor the clock is actually paced with, so that a screen
             # shows the value in force rather than the one it was built with.
             "speed_factor": engine.config.speed_factor,
-            "message": f"Simulation engine is in state '{state_str}'.",
+            "message": message,
         }
 
     def is_running(self) -> bool:
         """True while the execution thread is advancing ticks."""
         with self._lock:
             runner = self.runner
-        return runner is not None and runner.is_running
+        if runner is None:
+            return False
+        return runner.is_running or runner.is_thread_alive
 
 
 def get_simulation_runtime(

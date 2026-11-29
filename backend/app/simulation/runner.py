@@ -91,8 +91,26 @@ class SimulationRunner:
 
     @property
     def is_running(self) -> bool:
-        """True while the execution thread is actively driving ticks."""
+        """True while the execution thread is actively driving ticks.
+
+        This is the *run flag*: it says that the runner was asked to run and
+        has not been stopped. It is not a statement about the thread, and a
+        caller that needs to know whether the thread is still alive asks
+        :attr:`is_thread_alive`.
+        """
         return self._running
+
+    @property
+    def is_thread_alive(self) -> bool:
+        """True while the execution thread exists and has not finished.
+
+        A run that was stopped while its thread was still in a tick is **not**
+        a finished run. The thread outlives the run flag for as long as the
+        tick it is in takes, and a caller that reports the run as stopped
+        during that window reports a run that nothing drives as finished.
+        """
+        thread = self._thread
+        return thread is not None and thread.is_alive()
 
     @property
     def speed_factor(self) -> float:
@@ -121,6 +139,13 @@ class SimulationRunner:
         of the generation that replaced it. The generation counter lets every
         thread recognise that it has been superseded, and lets only the
         current generation clear the runner state.
+
+        A start that fails leaves **no** run behind. The engine refuses to
+        start a faulted simulation, and the runner then has to be exactly as
+        it was before the attempt: the run flag cleared and no thread
+        retained. A runner that reported a running loop that nothing drives
+        would let the platform believe that the plant is advancing, and the
+        unstarted thread it kept could never be joined.
         """
         with self._action_lock:
             if self._running and not self._paused:
@@ -142,11 +167,26 @@ class SimulationRunner:
             self._thread = thread
 
         manager = self._resolve_manager()
-        if manager is not None:
-            manager.start()
-        self._started_at_wall = time.perf_counter()
-
-        thread.start()
+        try:
+            if manager is not None:
+                manager.start()
+            self._started_at_wall = time.perf_counter()
+            thread.start()
+        except Exception:
+            # The start did not happen. The runner state is rolled back to
+            # what it was before the attempt, and the failure is passed on to
+            # the caller: a start that failed must not be reported as a run.
+            with self._action_lock:
+                if generation == self._generation:
+                    self._running = False
+                    self._paused = False
+                    self._thread = None
+                    # The thread of this generation never ran. The stop event
+                    # is raised anyway so that a thread of an older
+                    # generation leaves as soon as it looks at the event
+                    # again.
+                    self._stop_event.set()
+            raise
 
     def pause(self) -> None:
         """Pause the execution loop at the next tick boundary."""
@@ -182,6 +222,13 @@ class SimulationRunner:
         check must not read the instance attribute after the join, and a
         generation that was started in the meantime must not be joined
         instead of the one that was stopped.
+
+        Returns:
+            True when the execution thread has finished, False when it was
+            still alive when the timeout expired. **The result must not be
+            discarded**: a run whose thread is still alive is not a finished
+            run, and a caller that ignores the answer reports a run as
+            stopped while it is still ticking.
         """
         thread = self._thread
         self.stop()
@@ -192,7 +239,16 @@ class SimulationRunner:
 
     def shutdown(self) -> None:
         """Graceful teardown: stop the loop, reset the engine, clean up resources."""
-        self.stop_with_timeout()
+        stopped = self.stop_with_timeout()
+        if not stopped:
+            # The thread outlived the timeout. The engine is **not** reset
+            # under it: a reset would change the state of a simulation that
+            # is still executing a tick.
+            logger.error(
+                "The simulation execution thread did not stop within the shutdown timeout; "
+                "the engine is left as it is and the reset is skipped."
+            )
+            return
         try:
             manager = self._resolve_manager()
             if manager is not None:
@@ -317,13 +373,20 @@ class SimulationRunner:
                     self._stop_event.set()
                     break
 
-                # Wall-clock pacing when speed_factor is configured.
+                # Wall-clock pacing when speed_factor is configured. The wait
+                # is interruptible: a stop that arrives during the pacing
+                # wait ends the wait at once instead of at the end of the
+                # tick period. A wait that cannot be interrupted would make
+                # every stop take as long as one tick period, and the caller
+                # of a stop with a timeout would be told that the run did not
+                # stop while it was merely waiting.
                 if self._speed_factor > 0.0:
                     target_duration_s = manager.config.tick_step_ns / 1e9 / self._speed_factor
                     elapsed_s = time.perf_counter() - last_pace_wall
                     sleep_s = target_duration_s - elapsed_s
                     if sleep_s > 0:
-                        time.sleep(sleep_s)
+                        if self._stop_event.wait(timeout=sleep_s):
+                            break
                 last_pace_wall = time.perf_counter()
 
         except Exception as err:

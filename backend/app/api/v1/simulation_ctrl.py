@@ -55,6 +55,14 @@ together. The two refusals that carry their own operational status
 (``NOT_CONNECTED``, ``INVALID_STEP_COUNT``, ``INVALID_SPEED_FACTOR``) keep
 it: a refusal whose record failed is still a refusal, and the audit failure
 is reported beside the reason rather than in place of it.
+
+A ``STOP`` whose execution thread does not finish within the runner's
+timeout, and a ``STEP`` that is refused for the same reason, are reported
+through the existing ``EXECUTION_FAILED`` answer of the last row: the
+runtime refuses to report a run as stopped while its thread is still
+alive, and it refuses a tick batch that a live loop would interleave with.
+The response contract is unchanged; a situation that the contract already
+describes now has one more cause.
 """
 
 import logging
