@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.core.config import settings
 from backend.app.core.operator_journal import (
     JournalEntry,
     OperatorActionJournal,
@@ -121,6 +122,25 @@ def dev_test_password(monkeypatch: pytest.MonkeyPatch) -> str:
     password = "powertwin_test_dev_password_override"
     monkeypatch.setenv("POWERTWIN_DEV_PASSWORD", password)
     return password
+
+
+@pytest.fixture(autouse=True, scope="session")
+def isolate_the_operators_development_password() -> Iterator[None]:
+    """Keep the developer's own `.env` out of the development accounts.
+
+    `Settings` reads the ignored `.env` file of the repository root, so on a
+    developer machine the operator's `POWERTWIN_DEV_PASSWORD` would otherwise
+    be the password the development accounts use for the whole test run. A
+    test that exercises the "no password was supplied" path would then depend
+    on the state of the developer's machine rather than on the platform.
+
+    The value is neutralised for the session; a test that needs one sets it
+    itself, through the environment or through the settings.
+    """
+    original = settings.POWERTWIN_DEV_PASSWORD
+    settings.POWERTWIN_DEV_PASSWORD = ""
+    yield
+    settings.POWERTWIN_DEV_PASSWORD = original
 
 
 @pytest.fixture

@@ -4,11 +4,27 @@ These tests verify that:
     * The deployment Compose file does not publish writable interfaces to
       untrusted networks by default.
     * The required production configuration is either enforced or documented.
+    * The local development onboarding path is wired the way the operator is
+      told it is: the development password reaches the backend service alone,
+      the topology is configurable and points at a path that exists inside the
+      container, and neither the protocol gateway nor the external write path
+      is enabled by the local stack.
 """
 
+import os
 import subprocess
 
+import pytest
 import yaml
+
+#: The Compose files that describe a run of the platform.
+COMPOSE_FILES = ("docker-compose.yml", "deployment/docker-compose.yml")
+
+#: The reference topology that the backend image ships.
+REFERENCE_TOPOLOGY = "configs/reference_10mw_20mwh.yaml"
+
+#: The path the reference topology has inside the backend container.
+CONTAINER_REFERENCE_TOPOLOGY = "/app/configs/reference_10mw_20mwh.yaml"
 
 
 def _load(path: str) -> dict:
@@ -103,6 +119,185 @@ def test_root_docker_compose_gets_password_from_environment() -> None:
                 f"Service '{service_name}' must fail fast when POSTGRES_PASSWORD "
                 "is not set; an unset secret must never become an empty password."
             )
+
+
+# =============================================================================
+# Local development onboarding contract
+# =============================================================================
+
+
+def _backend_environment(compose: dict) -> dict:
+    """Return the environment of the backend service of a Compose file."""
+    return compose["services"]["backend"].get("environment", {})
+
+
+@pytest.mark.parametrize("compose_path", COMPOSE_FILES)
+def test_compose_passes_the_development_password_to_the_backend_only(compose_path: str) -> None:
+    """Test the operator's development password reaches the backend service alone.
+
+    The password is supplied through the ignored ``.env`` file. It belongs to
+    the service that authenticates with it: the database, the migration and
+    the frontend have no use for it and must never receive it.
+    """
+    compose = _load(compose_path)
+    backend = _backend_environment(compose)
+
+    assert "POWERTWIN_DEV_PASSWORD" in backend, (
+        f"{compose_path} must hand the operator-supplied development password to "
+        "the backend service; without it the local accounts get a random "
+        "per-process password that the operator cannot log in with."
+    )
+    reference = backend["POWERTWIN_DEV_PASSWORD"]
+    assert "${POWERTWIN_DEV_PASSWORD" in reference, (
+        f"{compose_path} must read the development password from the environment "
+        "instead of carrying a value of its own."
+    )
+
+    for service_name, service_definition in compose["services"].items():
+        if service_name == "backend":
+            continue
+        assert "POWERTWIN_DEV_PASSWORD" not in service_definition.get("environment", {}), (
+            f"Service '{service_name}' of {compose_path} receives the development "
+            "password; it belongs to the backend service alone."
+        )
+
+
+@pytest.mark.parametrize("compose_path", COMPOSE_FILES)
+def test_compose_passes_the_topology_to_the_backend_only(compose_path: str) -> None:
+    """Test the topology path reaches the backend service and is configurable."""
+    compose = _load(compose_path)
+    backend = _backend_environment(compose)
+
+    assert "TOPOLOGY_CONFIG_PATH" in backend, (
+        f"{compose_path} must tell the backend which plant to build; without it "
+        "the simulation starts with no plant at all."
+    )
+    reference = backend["TOPOLOGY_CONFIG_PATH"]
+    assert "${TOPOLOGY_CONFIG_PATH" in reference, (
+        f"{compose_path} must let the operator override the topology path."
+    )
+
+    for service_name, service_definition in compose["services"].items():
+        if service_name == "backend":
+            continue
+        assert "TOPOLOGY_CONFIG_PATH" not in service_definition.get("environment", {}), (
+            f"Service '{service_name}' of {compose_path} receives the topology "
+            "path; only the backend builds a plant from it."
+        )
+
+
+@pytest.mark.parametrize("compose_path", COMPOSE_FILES)
+def test_compose_defaults_the_topology_to_the_in_container_reference_path(
+    compose_path: str,
+) -> None:
+    """Test the default topology path is a path that exists inside the container.
+
+    A path that only exists on the host resolves to nothing inside the image,
+    and the local simulation would start without a plant.
+    """
+    compose = _load(compose_path)
+    reference = _backend_environment(compose)["TOPOLOGY_CONFIG_PATH"]
+
+    assert CONTAINER_REFERENCE_TOPOLOGY in reference, (
+        f"{compose_path} must default the topology to the reference plant at "
+        f"{CONTAINER_REFERENCE_TOPOLOGY}, the path that exists inside the "
+        "backend container."
+    )
+
+
+def test_the_backend_image_ships_the_reference_topology() -> None:
+    """Test the in-container topology path resolves to a file the image copies."""
+    dockerfile = _load_text("deployment/Dockerfile.backend")
+
+    assert "COPY configs/ /app/configs/" in dockerfile, (
+        "The backend image must copy the configurations directory, or the "
+        "in-container topology path does not exist."
+    )
+    assert os.path.isfile(REFERENCE_TOPOLOGY), (
+        "The reference topology the local stack starts from must exist in the "
+        "repository, or the in-container path points at nothing."
+    )
+
+
+@pytest.mark.parametrize("compose_path", COMPOSE_FILES)
+def test_compose_never_enables_the_protocol_gateway_or_external_writes(
+    compose_path: str,
+) -> None:
+    """Test the local stack opens neither the protocol gateway nor the write path."""
+    compose = _load(compose_path)
+
+    for service_name, service_definition in compose["services"].items():
+        environment = service_definition.get("environment", {})
+        for name in ("PROTOCOL_GATEWAY_ENABLED", "ALLOW_EXTERNAL_MODBUS_WRITES"):
+            value = environment.get(name)
+            if value is None:
+                continue
+            assert "false" in str(value).lower(), (
+                f"Service '{service_name}' of {compose_path} sets {name} to "
+                f"'{value}'; the local stack must not open the protocol gateway "
+                "or the external write path."
+            )
+
+
+@pytest.mark.parametrize("template", (".env.example", "configs/.env.example"))
+def test_environment_examples_document_the_development_password(template: str) -> None:
+    """Test the templates ship the development password knob without a value."""
+    content = _load_text(template)
+
+    assert "POWERTWIN_DEV_PASSWORD=" in content, (
+        f"{template} must document the development password: it is how an "
+        "operator logs into the local platform."
+    )
+    for line in content.splitlines():
+        if line.strip().startswith("POWERTWIN_DEV_PASSWORD="):
+            assert line.split("=", 1)[1].strip() == "", (
+                f"{template} ships a value for POWERTWIN_DEV_PASSWORD. The "
+                "template must leave it empty so that a copied file never "
+                "carries a publicly known credential."
+            )
+
+
+@pytest.mark.parametrize("template", (".env.example", "configs/.env.example"))
+def test_environment_examples_document_the_topology_path(template: str) -> None:
+    """Test the templates document the topology the simulation starts from."""
+    content = _load_text(template)
+
+    assert "TOPOLOGY_CONFIG_PATH=" in content, (
+        f"{template} must document the topology path of the plant the local simulation runs."
+    )
+
+
+def test_the_local_environment_file_is_git_ignored() -> None:
+    """Test the file that carries the operator's secrets is never committed."""
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", ".env"],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, (
+        "The .env file carries the operator's database password and development "
+        "password and must be git-ignored."
+    )
+
+
+def test_the_reference_topology_is_declared_illustrative() -> None:
+    """Test the plant the local stack starts from is labelled as illustrative.
+
+    Its parameters are representative values that were never validated against
+    a manufacturer document, so the label has to travel with the configuration.
+    """
+    config = _load(REFERENCE_TOPOLOGY)
+
+    assert config["illustrative"] is True, (
+        "The reference topology must declare itself illustrative; the backend "
+        "refuses an illustrative plant in production on the strength of it."
+    )
+    for item in config["containers"] + config["pcs_units"]:
+        assert item["illustrative"] is True, (
+            f"Item '{item.get('container_id', item.get('pcs_id'))}' of the "
+            "reference topology must declare itself illustrative."
+        )
 
 
 def test_idea_artifacts_are_untracked() -> None:
