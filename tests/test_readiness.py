@@ -16,84 +16,38 @@ every module-level import stays honest. The migration itself is executed by the
 ``migrate`` service does.
 """
 
-import os
-import socket
-import subprocess
-import sys
 import time
-import uuid
 from typing import Any
 from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.app.historian import db as historian_db
 from backend.app.historian.service import HistorianService
-
-#: The pinned image of a real TimescaleDB. The probe has to compare against the
-#: schema of the store the application really talks to.
-TIMESCALEDB_IMAGE = (
-    "timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4"
+from tests.postgres_container import (
+    ALEMBIC_COMMAND,
+    CONTAINER_PASSWORD,
+    CONTAINER_URL_TEMPLATE,
+    alembic_env,
+    count_rows,
+    docker_available,
+    engine_for,
+    free_port,
+    list_tables,
+    run_command_with_retries,
+    start_container,
+    stop_container,
 )
-ALEMBIC_COMMAND = [sys.executable, "-m", "alembic", "-c", "backend/alembic.ini"]
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-READINESS_PASSWORD = "pt-readiness-not-a-credential"
-READINESS_URL_TEMPLATE = "postgresql+asyncpg://postgres:{password}@127.0.0.1:{port}/powertwin_db"
 
+#: The migration revision this release expects. The literal is written out on
+#: purpose: a new migration that is added without updating the release leaves
+#: this constant behind, and the test below fails instead of letting the
+#: readiness probe silently expect the wrong revision.
+EXPECTED_HEAD_REVISION = "003_revoked_tokens"
 
-def _docker_available() -> bool:
-    """Return whether a running Docker daemon that the test can spawn."""
-    try:
-        result = subprocess.run(
-            ["docker", "info", "--format", "ID"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=True,
-        )
-        return result.stdout.strip() != ""
-    except (subprocess.SubprocessError, FileNotFoundError, OSError):
-        return False
-
-
-def _free_port() -> int:
-    """Return the first free local port of the host."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def _run_command(command: list[str], env: dict[str, str]) -> str:
-    """Run a process with the recorded environment and return what it printed."""
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        env=env,
-    )
-    return result.stdout + result.stderr
-
-
-def _run_command_with_retries(command: list[str], env: dict[str, str]) -> str:
-    """Run a command, retaking an airline-style transient failure.
-
-    A container that just opened its port and a database that is still
-    checking its signal can reject one launch of the migration tool; a
-    deliberate operator would retry the command in that case, and the test
-    does the same.
-    """
-    output = ""
-    fragments = ("connection refused", "connection reset", "timed out", "connect call failed")
-    for _attempt in range(12):
-        output = _run_command(command, env)
-        if output.strip() and not any(fragment in output.lower() for fragment in fragments):
-            return output
-        time.sleep(1)
-    return output
+#: The revision that holds every table but is not the head of the chain.
+INTERMEDIATE_REVISION = "002_user_accounts"
 
 
 def _fake_table_result(tables) -> Any:
@@ -109,12 +63,16 @@ def _fake_table_result(tables) -> Any:
     return FakeResult()
 
 
-def _fake_session_faculties(tables=(), error=None):
+def _fake_session_faculties(tables=(), error=None, revisions=()):
     """Build the session class that boards the readiness probe against ``tables``.
 
     The probe opens a session through `AsyncSessionLocal`, so the patched
     object must behave like the factory the probe already knows: it is called
     once and yields one session.
+
+    The probe asks two different questions of the session — which tables the
+    database holds, and which migration revision it records — so the fake
+    answers each of them with the state it was given.
     """
 
     class FakeSession:
@@ -127,166 +85,27 @@ def _fake_session_faculties(tables=(), error=None):
         async def execute(self, statement):
             if error is not None:
                 raise error
+            query = str(statement)
+            if "FROM alembic_version" in query:
+                return _fake_table_result(revisions)
             return _fake_table_result(tables)
 
     return FakeSession()
 
 
-def _patch_historian_url(tables=(), error=None) -> mock.patch:
+def _patch_historian_url(tables=(), error=None, revisions=()) -> mock.patch:
     """Return a context manager that boards the readiness probe against ``tables``."""
     return mock.patch.object(
         historian_db,
         "AsyncSessionLocal",
-        mock.MagicMock(return_value=_fake_session_faculties(tables, error)),
+        mock.MagicMock(return_value=_fake_session_faculties(tables, error, revisions)),
     )
-
-
-def _container_ready(name: str, port: int) -> bool:
-    """Return whether the server inside the container answers on ``port``."""
-    result = subprocess.run(
-        ["docker", "exec", name, "sh", "-c", "pg_isready -U postgres -d powertwin_db"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    if result.returncode != 0:
-        return False
-
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(5)
-        try:
-            sock.connect(("127.0.0.1", port))
-        except OSError:
-            # The server process is up but the host port is not yet bound;
-            # the probe must not start while the connection is still refused.
-            return False
-        return True
-
-
-def _start_container(port: int) -> str:
-    """Start a disposable empty TimescaleDB container at ``port`` and name it."""
-    name = f"pt-readiness-{uuid.uuid4().hex[:8]}"
-    environment = {
-        "POSTGRES_USER": "postgres",
-        "POSTGRES_PASSWORD": READINESS_PASSWORD,
-        "POSTGRES_DB": "powertwin_db",
-    }
-    _run_command(
-        [
-            "docker",
-            "run",
-            "-d",
-            "--name",
-            name,
-            "-p",
-            f"127.0.0.1:{port}:5432",
-            "-e",
-            f"POSTGRES_USER={environment['POSTGRES_USER']}",
-            "-e",
-            f"POSTGRES_PASSWORD={environment['POSTGRES_PASSWORD']}",
-            "-e",
-            f"POSTGRES_DB={environment['POSTGRES_DB']}",
-            TIMESCALEDB_IMAGE,
-        ],
-        dict(os.environ, **environment),
-    )
-
-    for _ in range(90):
-        if _container_ready(name, port):
-            return name
-        time.sleep(1)
-    raise RuntimeError(f"The container {name} did not become ready in time")
-
-
-def _stop_container(name: str) -> None:
-    """Remove a container the test process no longer needs."""
-    _run_command(["docker", "rm", "-f", name], {})
-
-
-def _engine_for(port: int) -> Any:
-    """Return a detached engine and session factory for a given local port."""
-    target_url = READINESS_URL_TEMPLATE.format(port=port, password=READINESS_PASSWORD)
-    engine = create_async_engine(
-        target_url,
-        echo=False,
-        future=True,
-        pool_pre_ping=True,
-        connect_args={"timeout": 5},
-    )
-    session_factory = async_sessionmaker(
-        engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-    )
-    return engine, session_factory
-
-
-def _alembic_env(port: int, env: dict[str, str] | None = None) -> dict[str, str]:
-    """Build the environment the alembic run reads against ``port``."""
-    base = {
-        "POSTGRES_USER": "postgres",
-        "POSTGRES_PASSWORD": READINESS_PASSWORD,
-        "POSTGRES_SERVER": "127.0.0.1",
-        "POSTGRES_PORT": str(port),
-        "POSTGRES_DB": "powertwin_db",
-        "PYTHONPATH": REPO_ROOT,
-    }
-    base.update(env or {})
-    return base
-
-
-def _list_tables(port: int) -> list[str]:
-    """Return the public tables of the database behind ``port`` sorted."""
-    result = subprocess.run(
-        [
-            "psql",
-            "-h",
-            "127.0.0.1",
-            "-p",
-            str(port),
-            "-U",
-            "postgres",
-            "-d",
-            "powertwin_db",
-            "-t",
-            "-c",
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",
-        ],
-        capture_output=True,
-        text=True,
-        env=dict(os.environ, PGPASSWORD=READINESS_PASSWORD),
-    )
-    return sorted(row.strip() for row in result.stdout.splitlines() if row.strip())
-
-
-def _count_rows(port: int, table: str) -> int:
-    """Return the row count of ``table`` of the database behind ``port``."""
-    result = subprocess.run(
-        [
-            "psql",
-            "-h",
-            "127.0.0.1",
-            "-p",
-            str(port),
-            "-U",
-            "postgres",
-            "-d",
-            "powertwin_db",
-            "-t",
-            "-c",
-            f"SELECT count(*) FROM {table}",
-        ],
-        capture_output=True,
-        text=True,
-        env=dict(os.environ, PGPASSWORD=READINESS_PASSWORD),
-    )
-    return int(result.stdout.strip())
 
 
 @pytest.fixture
 def port() -> int:
     """A local port the test can bind to without colliding with anything."""
-    return _free_port()
+    return free_port()
 
 
 # --------------------------------------------------------------------------
@@ -372,11 +191,11 @@ async def test_readiness_missing_tables_after_empty_schema() -> None:
 
 @pytest.mark.asyncio
 async def test_readiness_complete_when_every_table_exists() -> None:
-    """A database that holds every table passes the completeness gate."""
+    """A database that holds every table at the head revision passes the gate."""
     expected = sorted(historian_db.get_expected_tables())
     with (
         mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
-        _patch_historian_url(tables=expected),
+        _patch_historian_url(tables=expected, revisions=[EXPECTED_HEAD_REVISION]),
     ):
         readiness = await historian_db.check_database_readiness()
 
@@ -387,6 +206,8 @@ async def test_readiness_complete_when_every_table_exists() -> None:
     assert readiness.status == historian_db.DatabaseReadiness.STATUS_COMPLETE
     # A passing evaluation carries no failure reason at all.
     assert readiness.reason is None
+    assert readiness.current_revision == EXPECTED_HEAD_REVISION
+    assert readiness.expected_revision == EXPECTED_HEAD_REVISION
 
 
 @pytest.mark.asyncio
@@ -395,7 +216,7 @@ async def test_readiness_as_state_lists_every_table() -> None:
     expected = sorted(historian_db.get_expected_tables())
     with (
         mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
-        _patch_historian_url(tables=expected),
+        _patch_historian_url(tables=expected, revisions=[EXPECTED_HEAD_REVISION]),
     ):
         readiness = await historian_db.check_database_readiness()
 
@@ -405,6 +226,90 @@ async def test_readiness_as_state_lists_every_table() -> None:
     assert state["reachable"] is True
     assert state["complete"] is True
     assert "missing_tables" not in state
+    assert state["current_revision"] == EXPECTED_HEAD_REVISION
+    assert state["expected_revision"] == EXPECTED_HEAD_REVISION
+
+
+# --------------------------------------------------------------------------
+# The revision gate: the table list alone cannot see a stale database
+# --------------------------------------------------------------------------
+
+
+def test_the_expected_revision_is_the_head_of_the_migration_graph() -> None:
+    """The release expects the head of the migration scripts, and only that.
+
+    The literal revision is asserted next to the head of the graph, so that a
+    migration added to the chain without a release update fails the suite
+    instead of silently moving the expectation.
+    """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    assert historian_db.get_expected_revision() == EXPECTED_HEAD_REVISION
+
+    script = ScriptDirectory.from_config(Config(str(historian_db.ALEMBIC_INI_PATH)))
+    assert tuple(script.get_heads()) == (EXPECTED_HEAD_REVISION,)
+
+
+@pytest.mark.asyncio
+async def test_readiness_unknown_revision_when_the_version_table_is_empty() -> None:
+    """A database with every table but no recorded revision is not complete."""
+    expected = sorted(historian_db.get_expected_tables())
+    with (
+        mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
+        _patch_historian_url(tables=expected, revisions=[]),
+    ):
+        readiness = await historian_db.check_database_readiness()
+
+    assert readiness.configured is True
+    assert readiness.reachable is True
+    assert readiness.complete is False
+    assert readiness.ready is False
+    assert readiness.status == historian_db.DatabaseReadiness.STATUS_REVISION_UNKNOWN
+    assert readiness.reason == "DATABASE_MIGRATION_UNKNOWN"
+    assert readiness.missing_tables == []
+    assert readiness.current_revision is None
+
+
+@pytest.mark.asyncio
+async def test_readiness_mismatch_when_the_revision_is_behind_the_head() -> None:
+    """A database that holds every table at an older revision is not complete."""
+    expected = sorted(historian_db.get_expected_tables())
+    with (
+        mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
+        _patch_historian_url(tables=expected, revisions=[INTERMEDIATE_REVISION]),
+    ):
+        readiness = await historian_db.check_database_readiness()
+
+    assert readiness.configured is True
+    assert readiness.reachable is True
+    assert readiness.complete is False
+    assert readiness.ready is False
+    assert readiness.status == historian_db.DatabaseReadiness.STATUS_REVISION_MISMATCH
+    assert readiness.reason == "DATABASE_MIGRATION_MISMATCH"
+    # The table list is complete: only the revision is behind, and both
+    # revisions are named so that the operator sees how far behind it is.
+    assert readiness.missing_tables == []
+    assert readiness.current_revision == INTERMEDIATE_REVISION
+    assert readiness.expected_revision == EXPECTED_HEAD_REVISION
+
+
+@pytest.mark.asyncio
+async def test_readiness_mismatch_when_the_expected_revision_cannot_be_read() -> None:
+    """A release whose migration scripts cannot be read never reports complete."""
+    expected = sorted(historian_db.get_expected_tables())
+    with (
+        mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
+        mock.patch.object(historian_db, "get_expected_revision", lambda: None),
+        _patch_historian_url(tables=expected, revisions=[EXPECTED_HEAD_REVISION]),
+    ):
+        readiness = await historian_db.check_database_readiness()
+
+    assert readiness.complete is False
+    assert readiness.ready is False
+    assert readiness.status == historian_db.DatabaseReadiness.STATUS_REVISION_MISMATCH
+    assert readiness.reason == "DATABASE_MIGRATION_MISMATCH"
+    assert readiness.error is not None
 
 
 # --------------------------------------------------------------------------
@@ -441,7 +346,10 @@ def test_readiness_endpoint_reports_complete(client: TestClient) -> None:
     """The endpoint stays 200 ready when the probe passes."""
     with (
         mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
-        _patch_historian_url(tables=sorted(historian_db.get_expected_tables())),
+        _patch_historian_url(
+            tables=sorted(historian_db.get_expected_tables()),
+            revisions=[EXPECTED_HEAD_REVISION],
+        ),
         _health_module_probe(),
     ):
         response = client.get("/health/readiness")
@@ -450,6 +358,31 @@ def test_readiness_endpoint_reports_complete(client: TestClient) -> None:
     data = response.json()
     assert data["status"] == "ready"
     assert data["database"] == "complete"
+    assert data["current_revision"] == EXPECTED_HEAD_REVISION
+    assert data["expected_revision"] == EXPECTED_HEAD_REVISION
+
+
+def test_readiness_endpoint_names_the_revision_mismatch(client: TestClient) -> None:
+    """A stale revision answers 503 and names both revisions."""
+    with (
+        mock.patch.object(historian_db, "settings", mock.MagicMock(DATABASE_URL="not-empty")),
+        _patch_historian_url(
+            tables=sorted(historian_db.get_expected_tables()),
+            revisions=[INTERMEDIATE_REVISION],
+        ),
+        _health_module_probe(),
+    ):
+        response = client.get("/health/readiness")
+
+    assert response.status_code == 503
+    data = response.json()
+    assert data["status"] == "not_ready"
+    assert data["database"] == "revision_mismatch"
+    assert data["reason"] == "DATABASE_MIGRATION_MISMATCH"
+    assert data["current_revision"] == INTERMEDIATE_REVISION
+    assert data["expected_revision"] == EXPECTED_HEAD_REVISION
+    # Every table exists, so the answer names the revision and not a table.
+    assert "missing_tables" not in data
 
 
 # --------------------------------------------------------------------------
@@ -460,8 +393,8 @@ def test_readiness_endpoint_reports_complete(client: TestClient) -> None:
 @pytest.fixture
 def container(request, port: int) -> int:
     """Start a disposable empty TimescaleDB container for the duration of a test."""
-    name = _start_container(port)
-    request.addfinalizer(lambda: _stop_container(name))
+    name = start_container(port)
+    request.addfinalizer(lambda: stop_container(name))
     return port
 
 
@@ -477,7 +410,7 @@ async def _probe_snapshot(port: int, engine: Any, session_factory: Any) -> Any:
             historian_db,
             "settings",
             mock.MagicMock(
-                DATABASE_URL=READINESS_URL_TEMPLATE.format(port=port, password=READINESS_PASSWORD)
+                DATABASE_URL=CONTAINER_URL_TEMPLATE.format(port=port, password=CONTAINER_PASSWORD)
             ),
         ),
     ):
@@ -491,7 +424,7 @@ async def _probe_ready(port: int) -> Any:
     connection with a reset, so the snapshot retries the same gaze until it
     either resolves the real state of the database or stops being transient.
     """
-    engine, session_factory = _engine_for(port)
+    engine, session_factory = engine_for(port)
     try:
         for _attempt in range(90):
             readiness = await _probe_snapshot(port, engine, session_factory)
@@ -503,7 +436,7 @@ async def _probe_ready(port: int) -> Any:
         await engine.dispose()
 
 
-@pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+@pytest.mark.skipif(not docker_available(), reason="Docker is not available")
 async def test_readiness_fails_without_migration(container) -> None:
     """Readiness reports the missing tables of a database that never migrated."""
     port = container
@@ -514,22 +447,22 @@ async def test_readiness_fails_without_migration(container) -> None:
     assert readiness.status == historian_db.DatabaseReadiness.STATUS_SCHEMA_MISSING
     assert readiness.reason == "DATABASE_SCHEMA_MISSING"
     assert readiness.missing_tables == sorted(historian_db.get_expected_tables())
-    assert _list_tables(port) == []
+    assert list_tables(port) == []
     assert readiness.error is None
 
 
-@pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+@pytest.mark.skipif(not docker_available(), reason="Docker is not available")
 async def test_alembic_upgrade_restores_readiness(container) -> None:
     """An explicit migration run restores the readiness of the endpoint."""
     port = container
 
     # An empty database never ran a migration, so no prior revision is applied
     # and the first upgrade has to land cleanly.
-    output = _run_command_with_retries(
+    output = run_command_with_retries(
         ALEMBIC_COMMAND + ["upgrade", "001_initial_schema"],
-        _alembic_env(port),
+        alembic_env(port),
     )
-    tables = _list_tables(port)
+    tables = list_tables(port)
     assert tables == sorted(
         t for t in historian_db.get_expected_tables() if t not in ("users", "revoked_tokens")
     )
@@ -542,9 +475,9 @@ async def test_alembic_upgrade_restores_readiness(container) -> None:
     assert readiness.reason == "DATABASE_SCHEMA_MISSING"
     assert readiness.missing_tables == ["revoked_tokens", "users"]
 
-    output = _run_command_with_retries(
+    output = run_command_with_retries(
         ALEMBIC_COMMAND + ["upgrade", "002_user_accounts"],
-        _alembic_env(port),
+        alembic_env(port),
     )
     assert "Running upgrade 001_initial_schema -> 002_user_accounts" in output
 
@@ -556,9 +489,9 @@ async def test_alembic_upgrade_restores_readiness(container) -> None:
     assert readiness.status == historian_db.DatabaseReadiness.STATUS_SCHEMA_MISSING
     assert readiness.missing_tables == ["revoked_tokens"]
 
-    output = _run_command_with_retries(
+    output = run_command_with_retries(
         ALEMBIC_COMMAND + ["upgrade", "003_revoked_tokens"],
-        _alembic_env(port),
+        alembic_env(port),
     )
     assert "Running upgrade 002_user_accounts -> 003_revoked_tokens" in output
 
@@ -566,20 +499,56 @@ async def test_alembic_upgrade_restores_readiness(container) -> None:
 
     assert readiness.ready is True
     assert readiness.status == historian_db.DatabaseReadiness.STATUS_COMPLETE
-    assert _list_tables(port) == sorted(historian_db.get_expected_tables())
+    assert list_tables(port) == sorted(historian_db.get_expected_tables())
 
 
-@pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+@pytest.mark.skipif(not docker_available(), reason="Docker is not available")
+async def test_readiness_reports_a_stale_revision_that_still_holds_every_table(container) -> None:
+    """A database that was stamped behind the head is not complete.
+
+    This is the case the table list cannot see: every table the models
+    declare exists, and the database is still behind the release. The
+    revision gate is the only thing that catches it, so the probe has to
+    answer ``revision_mismatch`` and name both revisions.
+    """
+    port = container
+
+    run_command_with_retries(ALEMBIC_COMMAND + ["upgrade", "head"], alembic_env(port))
+    assert list_tables(port) == sorted(historian_db.get_expected_tables())
+
+    # Stamping rewrites the recorded revision without touching the schema,
+    # which is exactly the state a stale deployment leaves behind.
+    output = run_command_with_retries(
+        ALEMBIC_COMMAND + ["stamp", INTERMEDIATE_REVISION],
+        alembic_env(port),
+    )
+    assert INTERMEDIATE_REVISION in output
+    assert list_tables(port) == sorted(historian_db.get_expected_tables())
+
+    readiness = await _probe_ready(port)
+
+    assert readiness.ready is False
+    assert readiness.status == historian_db.DatabaseReadiness.STATUS_REVISION_MISMATCH
+    assert readiness.reason == "DATABASE_MIGRATION_MISMATCH"
+    assert readiness.missing_tables == []
+    assert readiness.current_revision == INTERMEDIATE_REVISION
+    assert readiness.expected_revision == EXPECTED_HEAD_REVISION
+
+
+@pytest.mark.skipif(not docker_available(), reason="Docker is not available")
 async def test_historian_writes_after_the_migration(container) -> None:
     """The historian has to write into the database readiness proved to host."""
     port = container
 
-    _run_command_with_retries(ALEMBIC_COMMAND + ["upgrade", "head"], _alembic_env(port))
+    output = run_command_with_retries(ALEMBIC_COMMAND + ["upgrade", "head"], alembic_env(port))
+    # The migration has to have reached the head: a run that stopped earlier
+    # leaves a database that is not the one the rest of the test writes into.
+    assert "Running upgrade 002_user_accounts -> 003_revoked_tokens" in output
     readiness = await _probe_ready(port)
     assert readiness.ready is True
     assert readiness.status == historian_db.DatabaseReadiness.STATUS_COMPLETE
 
-    engine, session_factory = _engine_for(port)
+    engine, session_factory = engine_for(port)
     with (
         mock.patch.object(historian_db, "engine", engine),
         mock.patch.object(historian_db, "AsyncSessionLocal", session_factory),
@@ -587,7 +556,7 @@ async def test_historian_writes_after_the_migration(container) -> None:
             historian_db,
             "settings",
             mock.MagicMock(
-                DATABASE_URL=READINESS_URL_TEMPLATE.format(port=port, password=READINESS_PASSWORD)
+                DATABASE_URL=CONTAINER_URL_TEMPLATE.format(port=port, password=CONTAINER_PASSWORD)
             ),
         ),
     ):
@@ -608,5 +577,5 @@ async def test_historian_writes_after_the_migration(container) -> None:
         await engine.dispose()
 
     assert written.telemetry == 1
-    assert _count_rows(port, "telemetry_data") == 1
-    assert _list_tables(port) == sorted(historian_db.get_expected_tables())
+    assert count_rows(port, "telemetry_data") == 1
+    assert list_tables(port) == sorted(historian_db.get_expected_tables())

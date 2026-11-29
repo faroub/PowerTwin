@@ -37,6 +37,11 @@ async def readiness_probe(response: Response) -> dict[str, Any]:
     the probe names the reason so the operator knows the fix, not only that
     something is wrong.
 
+    The probe also compares the migration revision the database records with
+    the revision the release expects, because a migration that adds a column
+    rather than a table leaves the table list unchanged: such a database
+    holds every table the models declare and is still behind the release.
+
     The probe never runs a migration: applying the schema is the explicit
     responsibility of the ``migrate`` service of the deployment, started
     deliberately, never by the application and never by each worker at startup.
@@ -55,6 +60,8 @@ async def readiness_probe(response: Response) -> dict[str, Any]:
         return {
             "status": "ready",
             "database": readiness.status,
+            "current_revision": readiness.current_revision,
+            "expected_revision": readiness.expected_revision,
             "safety": safety_report,
         }
 
@@ -69,5 +76,13 @@ async def readiness_probe(response: Response) -> dict[str, Any]:
         # The table list is the only information the operator needs to read
         # to know the fix: the migration of the release has to run.
         payload["missing_tables"] = readiness.missing_tables
+    if readiness.current_revision:
+        # The revision the database records, so that an operator can see how
+        # far behind the database is and not only that something is missing.
+        payload["current_revision"] = readiness.current_revision
+    if readiness.current_revisions:
+        payload["current_revisions"] = readiness.current_revisions
+    if readiness.expected_revision:
+        payload["expected_revision"] = readiness.expected_revision
 
     return payload
