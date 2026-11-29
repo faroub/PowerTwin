@@ -20,6 +20,15 @@ import yaml
 #: The Compose files that describe a run of the platform.
 COMPOSE_FILES = ("docker-compose.yml", "deployment/docker-compose.yml")
 
+#: The configuration templates an operator copies to start a deployment.
+CONFIG_TEMPLATES = ("configs/dev.yaml", "configs/prod.yaml")
+
+#: The hosts that keep a listener on the loopback interface.
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+#: The addresses that bind a listener to every interface of the host.
+WILDCARD_HOSTS = {"0.0.0.0", "::", "*"}
+
 #: The reference topology that the backend image ships.
 REFERENCE_TOPOLOGY = "configs/reference_10mw_20mwh.yaml"
 
@@ -35,6 +44,26 @@ def _load(path: str) -> dict:
 def _load_text(path: str) -> str:
     with open(path, encoding="utf-8") as handle:
         return handle.read()
+
+
+def _wildcard_bindings(node: object, path: str = "") -> list[str]:
+    """Return every setting in a configuration that binds to all interfaces.
+
+    The search walks the parsed document rather than its text, so a comment
+    that *mentions* a wildcard address is not mistaken for one, and a
+    wildcard that appears under any key — the API server today, a gateway
+    tomorrow — is found.
+    """
+    found: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            found.extend(_wildcard_bindings(value, f"{path}.{key}" if path else str(key)))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found.extend(_wildcard_bindings(value, f"{path}[{index}]"))
+    elif isinstance(node, str) and node.strip() in WILDCARD_HOSTS:
+        found.append(f"{path}={node.strip()}")
+    return found
 
 
 def test_deployment_compose_binds_ports_to_loopback() -> None:
@@ -70,6 +99,77 @@ def test_production_config_requires_password_via_environment() -> None:
     assert password.startswith("${"), (
         "The production configuration must not contain a fixed password."
     )
+
+
+# =============================================================================
+# Configuration templates never recommend a non-loopback interface
+# =============================================================================
+
+
+@pytest.mark.parametrize("template", CONFIG_TEMPLATES)
+def test_the_configuration_templates_bind_the_api_to_loopback(template: str) -> None:
+    """Test no configuration template recommends a writable non-loopback interface.
+
+    The template is what an operator copies, so a template that binds every
+    interface recommends exactly the deployment the safety rules forbid: a
+    writable control interface reachable from the whole network. The binding
+    has to stay on the loopback interface.
+    """
+    config = _load(template)
+
+    host = config.get("server", {}).get("host")
+    assert host in LOOPBACK_HOSTS, (
+        f"{template} binds the API server to '{host}'; the writable control "
+        "interface must stay on the loopback interface."
+    )
+
+
+@pytest.mark.parametrize("template", CONFIG_TEMPLATES)
+def test_the_configuration_templates_bind_nothing_to_every_interface(template: str) -> None:
+    """Test no setting in a configuration template binds to all interfaces.
+
+    The check walks the whole document, so a wildcard address under any key
+    is found — the API server today, a gateway or a future listener tomorrow.
+    """
+    config = _load(template)
+
+    wildcards = _wildcard_bindings(config)
+    assert not wildcards, (
+        f"{template} binds to every interface at {', '.join(wildcards)}; a "
+        "configuration template must never recommend a non-loopback listener."
+    )
+
+
+@pytest.mark.parametrize("template", CONFIG_TEMPLATES)
+def test_the_configuration_templates_keep_the_gateway_disabled(template: str) -> None:
+    """Test a copied template leaves the CIL gateway and its write path off.
+
+    The gateway is a standalone component that the application never starts;
+    a template that enabled it would invite an operator to expect a listener
+    that the platform deliberately never opens.
+    """
+    config = _load(template)
+
+    safety = config.get("safety", {})
+    assert safety.get("allow_external_modbus_writes") is False, (
+        f"{template} enables the external controller write path; it must stay "
+        "off in a copied template."
+    )
+
+    gateway = config.get("protocol_gateway", {})
+    if gateway:
+        assert gateway.get("enabled") is False, (
+            f"{template} enables the protocol gateway; the gateway is standalone "
+            "and must stay off in a copied template."
+        )
+        assert gateway.get("allow_external_writes") is False, (
+            f"{template} enables the external controller write path; it must stay "
+            "off in a copied template."
+        )
+        assert gateway.get("host") in LOOPBACK_HOSTS, (
+            f"{template} binds the protocol gateway to '{gateway.get('host')}'; it "
+            "must stay on the loopback interface."
+        )
 
 
 def test_environment_example_does_not_ship_a_password() -> None:
