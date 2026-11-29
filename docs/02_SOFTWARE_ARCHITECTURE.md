@@ -13,7 +13,7 @@ graph TD
     end
 
     subgraph API & Gateway Layer
-        FastAPI["FastAPI REST & WebSocket Gateway"]
+        FastAPI["FastAPI REST Gateway"]
         Auth["RBAC & Security Guardrails"]
     end
 
@@ -38,7 +38,7 @@ graph TD
 
     subgraph External & Plugin Layer
         Plugins["Vendor Plugin Manager"]
-        ProtoEmu["Protocol Emulators (Modbus / DNP3)"]
+        ProtoEmu["Protocol Emulators (Modbus TCP)"]
     end
 
     subgraph Persistence Layer
@@ -70,40 +70,47 @@ graph TD
 
 ## 2. Component Decomposition
 
-### 2.1 Core Simulation Engine (`backend/engine/`)
-- **Responsibility**: Manages the simulation lifecycle, deterministic clock ticks, model execution DAG, state serialization, pause/step/resume commands, and scenario replay.
-- **Independence**: Has zero knowledge of HMI components, database drivers, or specific protocol schemas. Communicates via in-memory typed state records.
+### 2.1 Core Simulation Engine (`backend/app/simulation/`)
+- **Responsibility**: Manages the simulation lifecycle, deterministic clock ticks, model execution DAG, state serialization, and pause/step/resume commands.
+- **Independence**: Has zero knowledge of HMI components, database drivers, or specific protocol schemas. Communicates via in-memory typed state records. An AST-scan test asserts that the package imports neither `backend.app.historian` nor `sqlalchemy` nor `asyncpg`.
+- **Not yet implemented**: a deterministic **replay** of a recorded run. What exists is state **serialization and restore** (`snapshot.py`, `manager.py::restore_snapshot`) and the **scenario** framework (`scenario.py`, `scenario_runner.py`), which runs a defined sequence of events against the plant — not a re-execution of a past run from a recording.
 
-### 2.2 Equipment Physical Models (`backend/models/`)
+### 2.2 Equipment Physical Models (`backend/app/models/`, `backend/app/equipment/`)
 - **Responsibility**: Calculates physical state changes per tick using mathematical and electro-thermal equations.
 - **Submodules**:
-  - `battery/`: Equivalent circuit models (ECM), electrochemical thermal dynamics, SoC/SoH estimation.
-  - `pcs/`: Inverter conversion efficiency, AC/DC power coupling, reactive power limits.
-  - `bop/`: Transformer impedance, MV/HV switchgear breaker dynamics, HVAC thermal extraction.
-  - `grid/`: POI voltage source, grid frequency dynamics, synthetic fault injection.
+  - `models/battery/`: Equivalent circuit models (ECM), electrochemical thermal dynamics, SoC/SoH estimation.
+  - `models/pcs/`: Inverter conversion efficiency, AC/DC power coupling, reactive power limits.
+  - `models/bop/`: Transformer impedance, MV/HV switchgear breaker dynamics, HVAC thermal extraction.
+  - `models/grid/`: POI voltage source, grid frequency dynamics, synthetic fault injection.
+  - `models/meter/`: Metering and measurement models.
+  - `equipment/`: The typed equipment interfaces every model implements, and the base class they share.
 
-### 2.3 Control System Stack (`backend/controllers/`)
+### 2.3 Control System Stack (`backend/app/controllers/`)
 - **Responsibility**: Implements BESS operational logic across the control hierarchy.
 - **Submodules**:
-  - `bms/`: Rack and master BMS state machines, voltage/temperature protection limiters, balancing logic.
-  - `ppc/`: Active power regulation, Volt-VAR control, ramp rate limiters, grid code compliance functions.
-  - `ems/`: High-level economic and operational dispatch engines (peak shaving, arbitrage, frequency response).
+  - `equipment_controller.py`: Layer A — the equipment controller state machine, its startup sequence, command verification and rollback.
+  - `ppc.py`: Layer B — active power regulation, Volt-VAR control, ramp rate limiters, grid code compliance functions.
+  - `ems.py`: Layer C — high-level economic and operational dispatch engines (peak shaving, arbitrage, frequency response).
+  - `command_log.py`: The auditable trail of every accepted and rejected command.
+- **The BMS lives with the battery, not here.** The rack and master BMS state machines, the voltage/temperature protection limiters and the balancing logic are in `backend/app/models/battery/`; the controllers package holds the plant-level control hierarchy above them.
 
-### 2.4 Protocol Emulators (`backend/protocols/`)
-- **Responsibility**: Translates internal simulation state to industrial communication protocols (Modbus TCP, DNP3, SunSpec) for CIL testing.
-- **Boundary Rule**: Disabled by default. Writable registers map to validated command interfaces only.
+### 2.4 Protocol Emulators (`backend/app/communication/`)
+- **Responsibility**: Translates internal simulation state to industrial communication protocols for CIL testing. **Modbus TCP is the only protocol implemented** (`modbus_server.py`, `modbus_datastore.py`), driven by the gateway service (`gateway_service.py`) that owns the command validation, the audit trail and the watchdog. `adapter.py` defines the adapter contract that a further protocol would implement; `example_external_controller.py` is a worked example of an external controller.
+- **Boundary Rule**: Disabled by default. Writable registers map to validated command interfaces only. The listener is bound strictly to loopback.
+- **Not yet implemented**: DNP3 and SunSpec. Neither appears anywhere in the source.
 
-### 2.5 API Gateway (`backend/api/`)
-- **Responsibility**: Exposes secure REST endpoints for scenario management, configuration loading, and control commands; streams telemetry to the HMI via WebSockets.
+### 2.5 API Gateway (`backend/app/api/`)
+- **Responsibility**: Exposes secure REST endpoints for configuration loading, topology, telemetry, historian queries, warranty metrics and control commands. The API registers **16 HTTP operations and no WebSocket route at all**; the HMI polls `GET /api/v1/overview` every 2 s over HTTP.
 
-### 2.6 Persistence & Historian (`backend/db/`)
-- **Responsibility**: Stores plant configurations, scenario definitions, audit trails, and high-frequency time-series telemetry using TimescaleDB.
+### 2.6 Persistence & Historian (`backend/app/historian/`)
+- **Responsibility**: Stores plant configurations, equipment inventory, simulation runs, audit trails, command records, alarms and high-frequency time-series telemetry using TimescaleDB. The `recorder.py` and `wiring.py` files attach the recorder to the running plant from the application layer; `db.py` holds the readiness probe.
+- **Adjacent packages**: `backend/app/warranty/` (the degradation model, its recorder and its wiring) and `backend/app/calibration/` (a **library-level prototype** that nothing in the running platform calls).
 
 ### 2.7 Frontend Web HMI (`frontend/`)
-- **Responsibility**: Provides operators with real-time visualization, single-line diagrams (SLD), interactive controls, alarm banners, and historical trends. Built with React and TypeScript.
+- **Responsibility**: Provides operators with visualization, single-line diagrams (SLD), interactive controls, alarm banners, and historical trends. Built with React and TypeScript. **20 views; ten read the backend and ten render the reference plant's illustrative equipment parameters.**
 
 ### 2.8 Plugin System (`plugins/`)
-- **Responsibility**: Provides sandboxed interfaces for third-party or vendor-specific equipment models and control strategies.
+- **Responsibility**: Provides sandboxed interfaces for third-party or vendor-specific equipment models and control strategies. `plugins/vendor/` holds the vendor models and `plugins/grid_services/` the seven grid-service plugins.
 
 ---
 
@@ -129,14 +136,15 @@ Every signals and interface object must cleanly distinguish between four distinc
 3. **Actual Output**: Physical state generated by PCS/battery dynamics.
 4. **Measured Value**: Telemetry value reported by simulated sensors (including noise/accuracy tolerances).
 
-Each measurement payload must adhere to the standard envelope:
+Each measurement payload must adhere to the standard envelope
+(`backend/app/equipment/models.py`):
 ```python
-class Measurement(BaseModel):
+class TelemetryPoint(BaseModel):
     value: float
-    unit: str
-    timestamp_ns: int
-    quality: QualityFlag  # GOOD, BAD, UNCERTAIN
-    source_id: str
+    unit: str            # explicit SI unit: V, A, W, VAR, degC, Hz, Ohm
+    timestamp_ns: int    # simulation tick timestamp in nanoseconds
+    quality: QualityFlag # GOOD, BAD, UNCERTAIN, STALE
+    source_id: str       # entity ID of the sensor or component
 ```
 
 ### 3.3 Configuration-Driven Plant Topology

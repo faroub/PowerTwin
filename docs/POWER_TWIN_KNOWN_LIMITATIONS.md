@@ -89,12 +89,22 @@ vendor plugins are derived from publicly available datasheet specifications.
   it, so no row is silently lost. The overflow log names the real cause:
   *"memory buffer full"* is an application capacity problem and *"database
   commit failed"* is an infrastructure problem.
-- **The warranty metrics are still never written.** The endpoint
-  `GET /api/v1/historian/warranty/{container_id}` reads metrics that no
-  recorder produces, so it answers 404 for every container in a running
-  deployment. The screen reports that honestly: *"No warranty metrics are
-  recorded for container 'X'."* The digital-twin calibration and warranty
-  analysis of `AGENTS.md` §1 remains **NOT IMPLEMENTED** (see §3).
+- **The warranty metrics are written by a recorder of their own.** The
+  endpoint `GET /api/v1/historian/warranty/{container_id}` is fed by the
+  warranty recorder (`backend/app/warranty/recorder.py`), which the
+  application lifespan attaches to the running plant
+  (`backend/app/warranty/wiring.py`). The recorder accumulates the operating
+  history on every tick, publishes a snapshot per container every
+  `WARRANTY_SAMPLE_INTERVAL_TICKS` into the historian's buffer, and the
+  historian flushes those snapshots to the `battery_warranty_metrics` table.
+  A container that has not been recorded still answers 404, and the screen
+  reports that honestly: *"No warranty metrics are recorded for container
+  'X'."* Two limits belong to the feature rather than to the read path: the
+  degradation model behind the numbers is **illustrative** (its constants
+  have not been validated against any manufacturer document, `AGENTS.md`
+  §2.13, §2.14), and the analysis is **reported, never applied back** to the
+  plant. The digital-twin calibration of `AGENTS.md` §1 remains **NOT
+  IMPLEMENTED** as a runtime feature (see §3).
 - **Ring Buffer Before TimescaleDB**: Telemetry is held in a bounded in-memory ring buffer and flushed to the database. The disk-overflow fallback writes append-only JSON files; it protects against silent loss but it is not a queryable time-series store.
 - **The `alarms_and_events` query path has no supporting index.** The
   deployed schema carries indexes on `telemetry_data`
@@ -119,8 +129,9 @@ available:
 | Mission item | Status |
 | :--- | :--- |
 | Market clearing, price formation and dispatch optimisation | `NOT_IMPLEMENTED` |
-| Digital-twin calibration against field measurement | `NOT_IMPLEMENTED` |
-| Warranty analysis and degradation-driven settlement | `NOT_IMPLEMENTED` |
+| Digital-twin calibration against field measurement | `NOT_IMPLEMENTED` as a runtime feature. The **library-level prototype** exists — `backend/app/calibration/` holds an observation dataset and a rank-aware least-squares solver, covered by 76 unit tests — but nothing in the running platform calls it: there is no API route, no table, and no fitted parameter is ever applied to a plant. A package that passes its own tests is not a feature that works. See §4.22. |
+| Warranty analysis | `IMPLEMENTED_AND_TESTED` — the recorder, the degradation model, the persistence and the read path are complete and exercised by 58 tests. Two limits stay attached to it: the degradation constants are **illustrative**, not manufacturer-validated (`AGENTS.md` §2.13, §2.14), and the analysis is reported, never applied back to the plant. |
+| Degradation-driven settlement and warranty workflows | `NOT_IMPLEMENTED` — the analysis above produces a verdict and a projection, not a claim, a settlement or a dispute record. The market layer that would decide what a warranty is worth is absent. |
 | Hardware-in-the-loop (HIL) | `NOT_IMPLEMENTED` — a later, separately approved phase under `AGENTS.md` §2.2 |
 | Standalone auxiliary-system model | `PARTIALLY_IMPLEMENTED` — auxiliary consumption is modelled inside the battery system; there is no separate auxiliary package |
 | `backend/app/services/` | An empty package placeholder; it contains no service implementation |
@@ -143,9 +154,9 @@ through them.
 
 ### 4.1 Frontend Test Coverage
 
-The frontend test suite contains **176 tests in 11 files**, and the measured
-coverage is **98.02 % of lines, 99.21 % of functions, 98.03 % of statements
-and 88.02 % of branches**. Every SCADA view, the shared components, the login
+The frontend test suite contains **220 tests in 11 files**, and the measured
+coverage is **97.95 % of lines, 99.29 % of functions, 97.96 % of statements
+and 90.19 % of branches**. Every SCADA view, the shared components, the login
 flow, the telemetry hook, the API client and the application entry point are
 covered.
 
@@ -158,7 +169,7 @@ view that loses its tests is caught by its own directory's floor even when
 the global figure barely moves. The binding of those floors was verified by
 raising them deliberately until the gate failed.
 
-What the suite does **not** prove: the branch coverage of 88.02 % is the
+What the suite does **not** prove: the branch coverage of 90.19 % is the
 weakest metric, and the 75 % branch floor is the binding global constraint.
 The suite exercises the HMI against a mocked backend, so it proves the HMI's
 own behaviour and not the agreement between the HMI and the real FastAPI
@@ -375,6 +386,22 @@ than of one CPython build.
 The nightly determinism campaign builds the 10 MW / 20 MWh reference plant.
 It does not exercise every topology variant, every vendor plugin combination,
 or the 50 MW / 200 MWh variant under long-duration load.
+
+**The campaign compares two runs against each other; it does not compare a run
+against a recorded baseline.** The nightly job invokes
+`scripts/endurance_campaign.py` with 360 000 ticks and seed 42 and requires
+the two runs of that seed to produce the same *fingerprint* of the resulting
+engine snapshot. That proves the engine is reproducible against itself under a
+given seed; it does not prove that the result is the **correct** one. There is
+no golden telemetry file in the repository and no test that compares a run
+against one, so a change that altered the physics consistently would still
+produce a matching fingerprint and pass. The same applies to **replay**: what
+the platform implements is state *serialization and restore*
+(`backend/app/simulation/snapshot.py`) and the *scenario* framework
+(`scenario.py`, `scenario_runner.py`), which runs a defined sequence of events
+against the live plant. Re-executing a recorded run from a recording is not
+implemented, and `docs/10_TEST_AND_VALIDATION_STRATEGY.md` §2.2 states what
+the determinism evidence does and does not cover.
 
 ### 4.8 The Simulation Runtime Has a Single Write Path
 
@@ -684,10 +711,15 @@ been recorded produces rows.
 Two qualifications remain. First, the rows are the ones the **recorder**
 wrote: the recorder samples the plant's published states at a decimated
 interval, so the series is a faithful but decimated record of the run, not a
-capture of every internal value. Second, the warranty screen is the
-exception: the read path exists, but no recorder writes degradation or
-warranty metrics, so it still answers *"No warranty metrics are recorded for
-container 'X'."* until a warranty recorder is built (§3).
+capture of every internal value. Second, the warranty screen reads a
+**separate stream**: the warranty recorder publishes its own snapshots into
+the historian's buffer and the historian flushes them to the
+`battery_warranty_metrics` table, so a recorded run answers the screen with
+the metrics the recorder published. A container that has not been recorded
+still answers *"No warranty metrics are recorded for container 'X'."*, and
+the numbers themselves rest on an **illustrative** degradation model that has
+not been validated against any manufacturer document (`AGENTS.md` §2.13,
+§2.14) — the screen is reporting the analysis, not a warranty verdict.
 
 A screenshot of the Historian screen therefore now distinguishes *"the store
 holds no rows"* (the run has not been recorded, or the database is
@@ -812,6 +844,62 @@ models declare and is still behind the release. Two limits follow:
   as it is for the `migrate` service of the deployment. A database that is
   behind the release therefore stays behind it until the operator runs the
   migration; the probe reports the distance, it does not close it.
+
+### 4.22 The Calibration Prototype Is a Library, Not a Runtime Feature
+
+`backend/app/calibration/` is real, tested code — but **nothing in the running
+platform calls it**. The package holds two pieces: an observation dataset that
+rejects every row it cannot use, with a stated reason, and a rank-aware
+least-squares solver that reports the rank and the conditioning of the design
+and never claims more free parameters than there are rows. 76 unit tests
+(`tests/test_calibration_dataset.py`, `tests/test_calibration_solver.py`) cover
+them, and the package's own docstring says it is a prototype.
+
+The limits that follow from that:
+
+- **There is no ingestion path.** Nothing accepts field observations: no API
+  route, no table, no file convention the platform reads on its own. A CSV is
+  loaded by calling the library directly.
+- **No fit is ever applied to a plant.** A solved parameter set is a number on
+  a disk; the topology, the battery model and the equipment metadata are not
+  written from it, and no simulation output depends on it.
+- **A fitted parameter is only as good as the data it was given.** The dataset
+  rejects the rows it cannot use rather than fitting them silently, but it
+  cannot know that the rows it *accepts* were measured against the wrong
+  reference conditions. `AGENTS.md` §2.13 holds: no model is claimed to be
+  manufacturer-accurate unless it has been validated against authoritative
+  documentation or test data, and a fit that has not been validated carries no
+  such claim.
+- **Reconciling the simulation against field measurement therefore remains
+  `NOT_IMPLEMENTED`** as an operator-facing feature. The library is the part
+  that can be written first; it is not the part that works.
+
+### 4.23 There Is No WebSocket Endpoint; the HMI Polls
+
+The API registers **16 HTTP operations and no WebSocket route at all**. The HMI
+reaches the platform over HTTP only: `usePlantTelemetry` polls
+`GET /api/v1/overview` every 2 s and the layout polls `GET /health` every 5 s.
+The requirements (`docs/01_SYSTEM_REQUIREMENTS.md`) and the roadmap
+(`docs/12_DEVELOPMENT_ROADMAP.md`) still ask for a WebSocket API, and the
+roadmap says so explicitly. The architecture specification, the deployment
+guide and the operations-readiness guide have been corrected: they no longer
+describe a WebSocket gateway, and the deployment guide no longer names a
+`redis` service for broadcast decoupling. **None of that is in the platform**:
+there is no WebSocket listener, no message broker and no `redis` service in
+the deployment.
+
+The limits that follow:
+
+- **Latency is bounded by the poll interval, not by the data.** A change in the
+  plant reaches the screen within one polling period at best, and the
+  end-to-end suite drives the screens through the same polling contract.
+- **There is no server-to-client push.** The platform cannot tell a client
+  something; a client must ask. A feature that needs to interrupt a waiting
+  operator would need a different transport.
+- **The requirements still ask for one.** `FR-DAT-004` and `NFR-SECU-001` in
+  `docs/01_SYSTEM_REQUIREMENTS.md` call for a REST **and WebSocket** API. That
+  requirement is **not met**, and the requirement document is where that gap
+  belongs — it is a requirement, not a defect of the current build.
 
 ---
 
