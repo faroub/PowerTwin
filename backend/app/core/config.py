@@ -105,6 +105,17 @@ class Settings(BaseSettings):
     LOGIN_LOCKOUT_SECONDS: int = Field(
         default=60, description="Duration of a single authentication lockout window."
     )
+    LOGIN_ACCOUNT_LOCKOUT_THRESHOLD: int = Field(
+        default=5,
+        description=(
+            "Consecutive failed logins that lock an account. Must be at least 2: "
+            "a threshold of 1 would lock an account on its first wrong password."
+        ),
+    )
+    LOGIN_ACCOUNT_LOCKOUT_SECONDS: int = Field(
+        default=900,
+        description="Duration of an account lockout, in seconds.",
+    )
 
     # Authentication client identity
     #
