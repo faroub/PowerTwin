@@ -64,6 +64,26 @@ services:
       # replacement: a trail that disappears with the container it was written
       # in cannot answer a warranty or dispute question.
       OPERATOR_JOURNAL_PATH: /app/var/operator_actions.jsonl
+      # The shared password of the three local-only accounts (observer,
+      # engineer, admin). The operator supplies it in the ignored `.env` file,
+      # and Compose hands it to this service alone: the database, the
+      # migration and the frontend never receive it. It is never written into
+      # an image, a log line or the database. An empty value makes the backend
+      # generate a random per-process password that it never logs, so the
+      # operator has to set one to log in. A production backend ignores the
+      # variable entirely and resolves its identities from the database.
+      POWERTWIN_DEV_PASSWORD: "${POWERTWIN_DEV_PASSWORD:-}"
+      # The plant topology the simulation starts from. The default is the
+      # illustrative reference plant that the backend image ships at
+      # /app/configs/reference_10mw_20mwh.yaml — a path that exists inside
+      # the container. Its parameters are representative and are not validated
+      # against any manufacturer document, so it is a simulation reference and
+      # not a description of a real plant. A deployment either sets the
+      # topology of its own plant or leaves the path empty to run without one,
+      # and the backend refuses to build an illustrative plant in production,
+      # so this value can never make a deployment present the reference plant
+      # as if it were real.
+      TOPOLOGY_CONFIG_PATH: "${TOPOLOGY_CONFIG_PATH:-/app/configs/reference_10mw_20mwh.yaml}"
     volumes:
       - operator_journal:/app/var
     ports:
