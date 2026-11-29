@@ -52,12 +52,14 @@ This matrix exists because of a concrete defect: the Modbus TCP gateway
 teardown relied on CPython 3.14 `asyncio` behaviour that differs from 3.12.
 The regression test that guards it now runs on every interpreter.
 
-All three interpreters of the matrix were exercised locally against this
-revision, and the whole gate set — formatting, linting, strict type checking,
-315 tests, the coverage policy, the migration validation, the release-version
-validation and the endurance campaign — passed on each. The endurance
-fingerprint was the identical `58d28d0aab4cd788` on all three, so the
-determinism is a property of the model rather than of a single CPython build.
+All three interpreters of the matrix were exercised locally against the
+revision that introduced this matrix, and the whole gate set — formatting,
+linting, strict type checking, 315 tests, the coverage policy, the migration
+validation, the release-version validation and the endurance campaign —
+passed on each. The endurance fingerprint was the identical `58d28d0aab4cd788`
+on all three, so the determinism is a property of the model rather than of a
+single CPython build. **That run is a historical record**: the suite has grown
+since, and the current gate runs **894 tests in 46 files**.
 
 ### 2.2 Static analysis configuration
 
@@ -351,9 +353,9 @@ The frontend policy lives in `frontend/vite.config.ts` and is enforced by the
 | `src/components/*.tsx` | 95 % | 95 % | 95 % | 90 % |
 | `src/views/*.tsx` | 90 % | 90 % | 90 % | 70 % |
 
-The frontend test suite contains **176 tests in 11 files**, and the measured
-coverage of the HMI is **98.02 % lines, 99.21 % functions, 98.03 %
-statements and 88.02 % branches**. Every one of the 19 SCADA view
+The frontend test suite contains **220 tests in 11 files**, and the measured
+coverage of the HMI is **97.95 % lines, 99.29 % functions, 97.96 %
+statements and 90.19 % branches**. Every one of the 20 SCADA view
 components, the shared components, the React hooks and the entry point are
 covered.
 
@@ -365,7 +367,7 @@ the report and the figure would look far better than the reality.
 > published was aspirational and was never implemented.** The Vitest
 > configuration declared a 75 % threshold against a measured 4.15 %, and the
 > coverage provider was not even installed, so the check could not run. The
-> component suite now measures 98.02 % lines, and **75 % is the enforced
+> component suite now measures 97.95 % lines, and **75 % is the enforced
 > floor** for every metric, with tighter floors on the modules that carry the
 > session, the telemetry polling, the shared components and the views. The
 > binding of the directory-scoped floors was verified by deliberately raising
@@ -725,10 +727,10 @@ still has to supply its own secret.
   oversights, and both are stated so that a reviewer knows what the gate does
   not cover.
 - **The frontend coverage floors are a regression guard, not a quality
-  claim.** The suite measures 98.02 % lines, so the 75 % global floor has a
+  claim.** The suite measures 97.95 % lines, so the 75 % global floor has a
   wide margin, and the directory-scoped floors are the ones that actually
   bite: a view or a shared component that loses its tests fails the gate
-  even when the global figure barely moves. The branch coverage of 88.02 % is
+  even when the global figure barely moves. The branch coverage of 90.19 % is
   the weakest metric, and the 75 % branch floor is the binding global
   constraint.
 - **The end-to-end suite runs against a mock platform, not against the real
@@ -851,9 +853,15 @@ python scripts/check_dependency_lock.py
 # Check that the installed environment is the one the lock describes
 python scripts/verify_locked_environment.py --lock backend/requirements.lock
 
-# Run the endurance campaign
-PYTHONPATH=. python scripts/endurance_campaign.py --ticks 36000 --seed 42 --repeats 2
+# Run the endurance campaign — the same invocation the nightly job makes
+PYTHONPATH=. python scripts/endurance_campaign.py --ticks 360000 --seed 42 --repeats 2
 ```
+
+The tick count is the one the nightly workflow passes explicitly
+(`.github/workflows/nightly.yml`); the script's own default is 36 000 ticks,
+which is quicker for a local check. Either way the campaign compares two runs
+of the same seed against each other — there is no recorded golden baseline
+(`docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.7 covers the related gap).
 
 ### 9.1 Local Migration & Startup
 

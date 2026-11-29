@@ -180,7 +180,7 @@ no physical system is reachable.
 | React and TypeScript HMI | **COMPLIANT** | `frontend/` (D) |
 | PostgreSQL/TimescaleDB for persistent data | **COMPLIANT** | Alembic migration `002_user_accounts`, `docker-compose.yml` service (D) |
 | Docker Compose for initial deployment | **COMPLIANT** | `docker-compose.yml` with a loopback-published API (D) |
-| pytest backend tests, Playwright frontend end-to-end tests | **COMPLIANT** | Both are used. The frontend has a Vitest component suite (176 tests) and a Playwright end-to-end suite (8 specs) that drives the built HMI against a hermetic mock platform. Recorded as findings **F-01** and **F-05**, both now resolved (D) |
+| pytest backend tests, Playwright frontend end-to-end tests | **COMPLIANT** | Both are used. The frontend has a Vitest component suite (220 tests in 11 files) and a Playwright end-to-end suite (10 tests) that drives the built HMI against a hermetic mock platform. Recorded as findings **F-01** and **F-05**, both now resolved (D) |
 | Pinned dependencies, reproducible builds | **COMPLIANT** | The frontend lock file is pinned and `npm ci` is used. The **Python** runtime dependencies are pinned in `backend/requirements.lock` and installed with `--require-hashes`, so a build either reproduces the recorded artefact exactly or fails, and the container build asserts in strict mode that the image carries exactly the locked packages and nothing else. Finding **F-02** is resolved (D) |
 | Structured logging | **COMPLIANT** | `logging.getLogger(__name__)` throughout, including the safety invariants (C) |
 | Exceptions handled explicitly, never swallowed | **COMPLIANT** | The CI helper scripts convert every failure into an explicit error and a non-zero exit status (A) |
@@ -238,7 +238,7 @@ gate that cannot be met is not a gate.
 | The SBOM was not valid SPDX 2.3 and had no unique identifiers | The artefact was not a usable SBOM | A valid SPDX-2.3 document with unique `SPDXID`s, concluded and declared licenses, a unique document namespace and a `SOURCE_DATE_EPOCH`-pinned timestamp |
 | The SBOM and the dependency inventories were not shipped with the release | The release had no dependency evidence | The SBOM, the Python inventory and the full transitive npm inventory are in the archive and covered by `SHA256SUMS` |
 | `release_version` and `random_seed` were decorative inputs | An operator could trigger a release with an arbitrary string | Both are consumed: the version is validated before anything is built, and the seed drives the nightly endurance campaign |
-| The frontend declared a 75 % coverage threshold against a measured 4.15 %, and the coverage provider was not installed | The gate could not run at all | The provider is installed, `coverage.all` counts untested files, and the enforced floor is **75 %** — a threshold the suite now actually meets at 98.02 % |
+| The frontend declared a 75 % coverage threshold against a measured 4.15 %, and the coverage provider was not installed | The gate could not run at all | The provider is installed, `coverage.all` counts untested files, and the enforced floor is **75 %** — a threshold the suite now actually meets at 97.95 % |
 | `npm audit --audit-level=high` was permanently red (1 high, 3 critical) | The security job never passed | The toolchain was upgraded to vite 7 / vitest 4, which clears the esbuild → vite → vitest → tinypool advisory chain; the audit reports **0 vulnerabilities** |
 | The lint configuration was resolved from **outside** the repository | The lint result depended on the machine: a developer's run and the CI runner's run could legitimately disagree | A root `ruff.toml` pins the rule set inside the repository |
 | The pytest and the coverage configuration lived in `backend/pyproject.toml`, where neither tool ever read it | Both tools ran with their built-in defaults: `asyncio_mode = "auto"` was never applied and the coverage `source` was never applied, so the declared configuration was inert | `pytest.ini` and `.coveragerc` at the repository root, which is where the tools are actually invoked |
@@ -319,10 +319,10 @@ functions, `npm run build` produced the production bundle, and
 
 **They have since been re-executed against the frontend component suite and
 the Playwright project**: `npm run lint` clean over `src/`, `e2e/` and
-`playwright.config.ts`; `npm test` **176 passed in 11 files**;
-`npm run test:coverage` satisfied the enforced floors at **98.02 % lines,
-99.21 % functions, 98.03 % statements and 88.02 % branches**;
-`npm run test:e2e` **8 passed** against the built artefact on the loopback
+`playwright.config.ts`; `npm test` **220 passed in 11 files**;
+`npm run test:coverage` satisfied the enforced floors at **97.95 % lines,
+99.29 % functions, 97.96 % statements and 90.19 % branches**;
+`npm run test:e2e` **10 passed** against the built artefact on the loopback
 interface with a hermetic mock platform; `npm run build` produced the
 production bundle.
 
@@ -397,11 +397,18 @@ versions.
 Findings are ordered by severity. Each states the evidence, the impact and the
 recommended action.
 
-### F-01 — HIGH — RESOLVED — The frontend test suite covers 98.02 % of the HMI
+### F-01 — HIGH — RESOLVED — The frontend test suite covers 97.95 % of the HMI
 
-The HMI contains 19 SCADA view components and the React hooks. The frontend
-suite is now **176 tests in 11 files**, and the measured coverage is **98.02 %
-of lines, 99.21 % of functions, 98.03 % of statements and 88.02 % of
+> **The figures below are the current ones.** This finding was raised when the
+> HMI had 19 SCADA view components and the suite measured 176 tests and 98.02 %
+> lines. The HMI now has 20 views and the suite measures **220 tests in 11
+> files** at **97.95 % lines, 99.29 % functions, 97.96 % statements and 90.19 %
+> branches**. The property the finding is about — that the HMI is covered and
+> that the coverage is enforced — is unchanged and still holds.
+
+The HMI contains 20 SCADA view components and the React hooks. The frontend
+suite is now **220 tests in 11 files**, and the measured coverage is **97.95 %
+of lines, 99.29 % of functions, 97.96 % of statements and 90.19 % of
 branches**. The entry point, the shared components, the login flow, the
 telemetry hook, the API client, the permission table and every SCADA view are
 covered.
@@ -422,7 +429,7 @@ label that `AGENTS.md` rule 14 requires, which the shared
 
 *Residual limitation.* The suite exercises the HMI against a mocked backend,
 so it proves the HMI's own behaviour and not the agreement with the live
-FastAPI backend. Branch coverage at 88.02 % is the weakest metric.
+FastAPI backend. Branch coverage at 90.19 % is the weakest metric.
 
 ### F-02 — HIGH — RESOLVED — The Python runtime dependencies are pinned and hash-verified
 
@@ -620,20 +627,49 @@ so that the gate cannot be silently removed.
 *Residual limitation.* The suite runs against a mock, not against the live
 backend, and covers Chromium only.
 
-### F-06 — MEDIUM — Two mission items of `AGENTS.md` §1 are not implemented
+### F-06 — MEDIUM — PARTIALLY ADDRESSED — Two mission items of `AGENTS.md` §1
 
-The platform mission lists **digital-twin calibration and warranty analysis**.
-Neither exists: there is no `calibration` package and no `warranty` package,
-in `backend/app/` or in `plugins/`. Hardware-in-the-loop is explicitly a later,
+> **Superseded in part.** When this finding was raised, the platform mission
+> listed **digital-twin calibration and warranty analysis**, and neither
+> existed: there was no `calibration` package and no `warranty` package, in
+> `backend/app/` or in `plugins/`. Both packages exist today, and the warranty
+> one has a complete runtime path. The finding is retained because **two
+> mission items are still not delivered**, and the corrected statement is
+> narrower and more specific than the original one.
+
+**What is now true.**
+
+- **The warranty analysis and its recording are implemented and tested.** The
+  package `backend/app/warranty/` holds the degradation model, the assessment
+  and the recorder; the recorder is attached to the running plant by the
+  application lifespan, publishes per-container snapshots into the historian's
+  buffer, and the historian flushes them to the `battery_warranty_metrics`
+  table; the analysis is read back through
+  `GET /api/v1/historian/warranty/{container_id}`. 58 tests cover it, including
+  the wired-application path. **The degradation constants are illustrative** and
+  have not been validated against any manufacturer document (`AGENTS.md`
+  §2.13, §2.14), and the analysis is reported, never applied back to the
+  plant.
+- **The calibration package is a library-level prototype.** It holds an
+  observation dataset and a rank-aware least-squares solver, covered by 50
+  unit tests, but **nothing in the running platform calls it**: there is no
+  ingestion API, no table, and no fitted parameter is ever applied to a plant.
+
+**What is still not implemented.** Hardware-in-the-loop is explicitly a later,
 separately approved phase, and market clearing and dispatch optimisation are
 not implemented either — the platform has an energy-arbitrage plugin and a
-scheduled-profile EMS mode, but no market model and no price formation.
+scheduled-profile EMS mode, but no market model and no price formation. The
+**degradation-driven settlement** half of the warranty mission — a claim, a
+settlement, a dispute record — is also absent, as is any runtime path for
+calibration.
 
 *Impact.* The platform is a plant simulator with a control hierarchy, a
-grid-service framework and a scenario framework, not an asset-lifecycle or
-market simulator.
-*Action.* Treat these as roadmap items. They must **not** be represented as
-implemented in any status document.
+grid-service framework, a scenario framework and a warranty **reporting**
+feature, not an asset-lifecycle or market simulator.
+*Action.* The remaining items stay roadmap items and must **not** be
+represented as implemented. The calibration prototype must not be described as
+a working feature: a library that passes its own tests is not a feature that
+works.
 
 ### F-07 — MEDIUM — RESOLVED — The workflow definitions have now run on GitHub, two defects were found, and the next run was green
 
@@ -772,7 +808,7 @@ simulation control endpoint — including the actions that were **refused**,
 because a trail that only records what succeeded cannot show what was
 attempted.
 
-`tests/test_operator_journal.py` (29 tests) covers the properties a warranty
+`tests/test_operator_journal.py` (36 tests) covers the properties a warranty
 or dispute analysis relies on: the entry is read back unchanged, the chain
 links every entry to its predecessor, an altered, removed, reordered or
 truncated entry is detected, the chain survives a restart, a failed write is
@@ -1120,9 +1156,14 @@ holds no history.
 
 The Warranty screen asks for a container and shows the recorded metrics. When
 the backend holds no record for that container it says so, and it says *why*:
-the platform computes no degradation or warranty metrics on its own, and a
-container appears only once a recorder has written its metrics. The
-constants are gone; the screen no longer falls back to a plausible figure.
+a container appears only once the warranty recorder has written its metrics
+for it. **A recorder now does** — the warranty recorder is attached to the
+running plant by the application lifespan, so a recorded run answers the
+screen with the metrics the recorder published. The constants are gone; the
+screen no longer falls back to a plausible figure. The numbers themselves
+rest on an **illustrative** degradation model that has not been validated
+against any manufacturer document, so the screen reports an analysis, not a
+warranty verdict.
 
 The System Settings screen reads the invariants from `/api/v1/info`. When the
 platform does not answer, the invariants read `UNVERIFIED` rather than
@@ -1132,9 +1173,9 @@ simulation-only mode is labelled *Simulation-Only Mode* so that
 `ENABLED` cannot be misread as "simulation is enabled" or as "the
 simulation-only guardrail is off".
 
-The frontend suite grew from 156 to 176 tests with this work and the
-coverage that followed it, and the frontend coverage rose from 97.49 % to
-**98.02 % of lines**, 99.21 % of functions, 98.03 % of statements and 88.02 %
+The frontend suite grew from 156 to 176 tests with this work — **220 tests in
+11 files today** — and the frontend coverage rose from 97.49 % to
+**97.95 % of lines**, 99.29 % of functions, 97.96 % of statements and 90.19 %
 of branches.
 
 ### F-17 — MEDIUM — RESOLVED — The historian endpoints failed unclearly, and had no API-level tests
@@ -1248,8 +1289,9 @@ reports and nothing else:
   it refuses to be.
 
 The reachable view count is now 20. `tests/test_topology_api.py` (12 tests)
-covers the endpoint; the view is covered by 15 component tests and 5 service
-tests. The frontend suite grew from 176 to 199 tests.
+covers the endpoint; the view is covered by 16 component tests and 2 service
+tests. The frontend suite grew from 176 to 199 tests with this work — **220
+tests today**.
 
 ### F-19 — HIGH — RESOLVED — A database outage was reported as a wrong password
 
@@ -1385,8 +1427,8 @@ table that are already there.
 | Historian | **IMPLEMENTED** | The ring buffer with zero-silent-loss disk overflow, the database flush and the read-only query API are implemented and tested. **The running platform now writes to the store: an application-layer recorder samples the running plant, subscribes to the command log, and flushes on the event loop, with the engine holding no database dependency.** See F-15 |
 | Controller-in-the-loop (CIL) | **IMPLEMENTED** | Real isolated Modbus TCP gateway on loopback, register map, watchdog, setpoint routing |
 | Hardware-in-the-loop (HIL) | **NOT IMPLEMENTED** | A later, separately approved phase, per `AGENTS.md` §2.2 |
-| Digital-twin calibration | **NOT IMPLEMENTED** | See F-06 |
-| Warranty analysis | **NOT IMPLEMENTED** | See F-06 |
+| Digital-twin calibration | **NOT IMPLEMENTED** | The `backend/app/calibration/` package is a library-level prototype with 76 unit tests that **nothing in the running platform calls** — no ingestion API, no table, no fitted parameter applied to a plant. See F-06 |
+| Warranty analysis | **IMPLEMENTED** | The recorder, the degradation model, the persistence to `battery_warranty_metrics` and the read path are complete and covered by 58 tests. The degradation constants are **illustrative**, not manufacturer-validated (`AGENTS.md` §2.13, §2.14), and the analysis is reported, never applied back to the plant. The degradation-driven **settlement** layer above it is **NOT IMPLEMENTED**. See F-06 |
 
 ---
 
@@ -1473,8 +1515,8 @@ writes one and never runs a migration.
    declares exactly the index set the migrations create.
 2. ~~**Build the frontend test suite** (F-01) and the Playwright end-to-end
    path** (F-05), then raise the enforced floor.~~ **Done.** The component
-   suite measures 176 tests and 98.02 % line coverage with an enforced 75 %
-   floor, the Playwright project drives the built HMI against a hermetic mock
+   suite measures 220 tests in 11 files and 97.95 % line coverage with an
+   enforced 75 % floor, the Playwright project drives the built HMI against a hermetic mock
    platform, and both run as enforced pipeline gates.
 3. **Apply the branch protection** (F-04). An administrator action, using the
    documented check names. The rule set is now executable and verifiable:
@@ -1492,9 +1534,12 @@ writes one and never runs a migration.
    a tick, and a failed commit rolls back to the disk overflow file rather
    than losing a row. The historian's mission coverage is **IMPLEMENTED**.
 5. **Schedule the roadmap items** (F-06) explicitly, and keep them marked
-   `NOT_IMPLEMENTED` until they exist. The warranty **read** path and its
-   screen now exist, but no recorder writes the metrics, so the digital-twin
-   calibration and warranty analysis of `AGENTS.md` §1 remains unimplemented.
+   `NOT_IMPLEMENTED` until they exist. The warranty **analysis, recording,
+   persistence and read path** now exist and are tested, so that half of the
+   mission item is delivered — but its degradation constants are illustrative
+   and the settlement layer above it is absent. The digital-twin calibration
+   remains a **library-level prototype that nothing in the running platform
+   calls**, so it is still not an implemented feature.
 6. ~~**Decide on the Plant Configuration screen** (F-18 follow-up).~~ **Done.**
    The decision was taken under the approval *"endpoint and screen"*. The
    read-only topology endpoint `/api/v1/topology` publishes the plant the
