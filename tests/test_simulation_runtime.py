@@ -30,6 +30,7 @@ from backend.app.simulation.config import (
     MAX_SPEED_FACTOR,
     SimulationConfiguration,
 )
+from backend.app.simulation.exceptions import SimulationError
 from backend.app.simulation.manager import SimulationRunManager
 from backend.app.simulation.runner import SimulationRunner
 from backend.app.simulation.runtime import (
@@ -37,6 +38,7 @@ from backend.app.simulation.runtime import (
     default_runtime,
     get_simulation_runtime,
 )
+from backend.app.simulation.state import SimulationState
 from backend.app.topology.factory import PlantTopologyFactory
 
 TOPOLOGY_PATH = "configs/reference_10mw_20mwh.yaml"
@@ -488,6 +490,140 @@ def test_attaching_and_detaching_a_plant_leaves_the_runtime_consistent() -> None
     assert runtime.is_attached is False
     assert runtime.engine is None
     assert runtime.active_plant is None
+
+
+class _StuckRunner(SimulationRunner):
+    """A runner whose run flag is cleared while its thread is still alive.
+
+    This is the state a stop that timed out leaves behind: the loop was
+    asked to stop, and the thread is still finishing the tick it is in. The
+    subclass reproduces that state without the timing of a contended
+    machine, so that the handling of it is exercised deterministically.
+    """
+
+    def __init__(self, manager: SimulationRunManager) -> None:
+        super().__init__(manager)
+
+    @property
+    def is_running(self) -> bool:
+        """The run flag: the loop was asked to stop."""
+        return False
+
+    @property
+    def is_thread_alive(self) -> bool:
+        """The execution thread is still finishing the tick it is in."""
+        return True
+
+    def stop_with_timeout(self, timeout_s: float = 10.0) -> bool:
+        """Report that the thread outlived the timeout."""
+        return False
+
+
+def _runtime_with_plant() -> SimulationRuntime:
+    """Build a runtime with a real plant attached to it."""
+    factory = PlantTopologyFactory()
+    plant = factory.build_plant(factory.load_config_from_yaml(TOPOLOGY_PATH))
+    runtime = SimulationRuntime()
+    runtime.attach_plant(plant)
+    return runtime
+
+
+def test_the_status_does_not_report_a_run_that_the_engine_refused_to_start() -> None:
+    """A refused start must not leave the runtime reporting a running loop.
+
+    The engine refuses to start a faulted simulation. The runtime then has
+    to report what it has: an engine that is faulted and no run at all. A
+    status that reported a running loop would let the operator believe that
+    the plant is advancing while nothing drives it.
+    """
+    runtime = _runtime_with_plant()
+    try:
+        runtime.engine.state = SimulationState.FAULTED
+
+        with pytest.raises(SimulationError):
+            runtime.start()
+
+        data = runtime.status()
+        assert data["status"] == "FAULTED"
+        assert data["is_running"] is False
+        assert runtime.is_running() is False
+    finally:
+        runtime.drop()
+
+
+def test_the_status_reports_a_run_whose_thread_is_still_alive() -> None:
+    """A run whose thread is alive is not a stopped run.
+
+    A stop that timed out leaves the runner with its run flag cleared and
+    its thread still finishing the tick it is in. The status has to say so:
+    a status that reported the flag alone would call a run that is still
+    ticking a stopped run.
+    """
+    runtime = _runtime_with_plant()
+    try:
+        runtime.runner = _StuckRunner(runtime.engine)
+
+        data = runtime.status()
+        assert data["is_running"] is True
+        assert "execution thread is still" in data["message"]
+        assert runtime.is_running() is True
+    finally:
+        runtime.drop()
+
+
+def test_a_stop_that_does_not_finish_is_reported_instead_of_discarded() -> None:
+    """A stop whose thread outlives the timeout is a failure, not a success.
+
+    The runner answers a stop with the liveness of its thread. The runtime
+    handles that answer explicitly: a run whose thread is still alive is not
+    a stopped run, and the caller is told so instead of being handed a
+    silence that reads like a completed stop. The step batch is refused for
+    the same reason: a loop that is still ticking would interleave with the
+    batch, and the clock would advance by more ticks than were asked for.
+    """
+    runtime = _runtime_with_plant()
+    try:
+        runtime.runner = _StuckRunner(runtime.engine)
+
+        with pytest.raises(SimulationError):
+            runtime.stop()
+
+        with pytest.raises(SimulationError):
+            runtime.step(1)
+    finally:
+        runtime.drop()
+
+
+def test_a_stop_that_does_not_finish_answers_with_the_documented_failure(
+    client: TestClient, password: str
+) -> None:
+    """A stop that does not finish uses the answer the endpoint documents.
+
+    The control endpoint already maps a failure of the engine to HTTP 500
+    with the ``EXECUTION_FAILED`` detail and a recorded audit outcome. A
+    stop whose execution thread outlives the timeout is such a failure: the
+    run is not stopped, and the operator is told so through the contract the
+    endpoint already documents — no new response shape is introduced.
+    """
+    token = _login(client, password)
+    runtime = get_simulation_runtime(app=client.app)
+    runtime.runner = _StuckRunner(runtime.engine)
+
+    res = client.post(
+        "/api/v1/simulation/control",
+        json={"action": "STOP"},
+        headers=_header(token),
+    )
+
+    assert res.status_code == 500
+    detail = res.json()["detail"]
+    assert detail["status"] == "EXECUTION_FAILED"
+    assert detail["action"] == "STOP"
+    assert "did not stop" in detail["message"]
+    assert detail["audit"]["status"] == "RECORDED"
+    assert detail["audit"]["phase"] == "RESULT"
+    assert detail["audit"]["action_executed"] is True
+    assert res.headers["X-Audit-Status"] == "RECORDED"
 
 
 def test_continuous_run_advances_seconds_of_wall_clock(client: TestClient, password: str) -> None:

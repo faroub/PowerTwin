@@ -1,6 +1,6 @@
 """Tests for the simulation runner's execution-loop lifecycle.
 
-The runner owns the thread that drives the simulation clock. Two properties
+The runner owns the thread that drives the simulation clock. Four properties
 decide whether the platform is deterministic:
 
 * a **stop is final**: no tick is started behind the back of a stop, and the
@@ -8,7 +8,11 @@ decide whether the platform is deterministic:
   changed after the stop was acknowledged,
 * a **start always leaves a running loop**: the thread of a previous
   generation must not clear the state of the generation that replaced it, and
-  the engine must never report a running loop that nothing drives.
+  the engine must never report a running loop that nothing drives,
+* a **refused start leaves no run behind**: a start the engine refuses must
+  leave the runner exactly as it was,
+* a **stop is not delayed by the pacing wait**: the wait between two ticks is
+  interruptible, so a stop is honoured as soon as it arrives.
 
 The interleavings that break these properties are forced here with a gated
 step and a task that holds a tick open, so the tests do not depend on the
@@ -18,7 +22,11 @@ timing of a contended machine to reach the broken ordering.
 import threading
 import time
 
+import pytest
+
+from backend.app.simulation.config import SimulationConfiguration
 from backend.app.simulation.context import SimulationContext
+from backend.app.simulation.exceptions import SimulationError
 from backend.app.simulation.manager import SimulationRunManager
 from backend.app.simulation.runner import SimulationRunner
 from backend.app.simulation.state import SimulationState
@@ -306,4 +314,59 @@ def test_a_pause_does_not_delay_a_stop() -> None:
 
     assert elapsed < 1.0, f"The stop of a paused loop took {elapsed:.1f} s."
     assert runner.is_running is False
+    assert manager.state == SimulationState.STOPPED
+
+
+def test_a_start_that_the_engine_refuses_leaves_no_run_behind() -> None:
+    """A refused start must leave the runner exactly as it was.
+
+    The engine refuses to start a faulted simulation. The runner then has to
+    be as it was before the attempt: the run flag cleared and no thread
+    retained. A runner that reported a running loop that nothing drives
+    would let the platform believe that the plant is advancing, and the
+    unstarted thread it kept could never be joined.
+    """
+    manager = SimulationRunManager()
+    manager.state = SimulationState.FAULTED
+    runner = SimulationRunner(manager)
+
+    with pytest.raises(SimulationError):
+        runner.start()
+
+    assert runner.is_running is False, "the runner reported a run that never began"
+    assert runner.is_thread_alive is False
+    assert runner._thread is None, "the runner retained the thread it never started"
+
+    # The stop path must work on the rolled-back runner: joining a thread
+    # that was never started raises RuntimeError.
+    assert runner.stop_with_timeout(timeout_s=0.1) is True
+
+
+def test_a_stop_during_a_paced_wait_is_honoured_promptly() -> None:
+    """A stop must not have to wait for the end of the pacing period.
+
+    The pacing wait between two ticks is interruptible: a stop that arrives
+    during it ends the wait at once. A wait that could not be interrupted
+    would make every stop take as long as one tick period, and a stop with a
+    timeout would be answered with "the run did not stop" while the loop was
+    merely waiting.
+    """
+    manager = SimulationRunManager(SimulationConfiguration(tick_step_ns=2_000_000_000))
+    runner = SimulationRunner(manager)
+
+    runner.start()
+    _wait_until(
+        lambda: manager.clock.total_steps > 0,
+        description="the clock to advance",
+    )
+
+    # The loop is now in the pacing wait of a two-second tick period.
+    started = time.monotonic()
+    stopped = runner.stop_with_timeout(timeout_s=0.3)
+    elapsed = time.monotonic() - started
+
+    assert stopped is True, "the stop did not finish while the loop was pacing"
+    assert elapsed < 0.3, f"the stop waited for the pacing period ({elapsed:.2f} s)"
+    assert runner.is_running is False
+    assert runner.is_thread_alive is False
     assert manager.state == SimulationState.STOPPED
