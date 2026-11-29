@@ -1251,6 +1251,114 @@ The reachable view count is now 20. `tests/test_topology_api.py` (12 tests)
 covers the endpoint; the view is covered by 15 component tests and 5 service
 tests. The frontend suite grew from 176 to 199 tests.
 
+### F-19 — HIGH — RESOLVED — A database outage was reported as a wrong password
+
+`UserRepository.get_by_username` caught **every** exception, logged a warning
+and returned `None`. The service read `None` as "no such account" and answered
+`INVALID_CREDENTIALS`, and the route mapped every unsuccessful result to
+`401 "Incorrect username or password."`. A PostgreSQL outage and a mistyped
+password were therefore indistinguishable — to the operator, who would look for
+a mistyped password where the fault is the store, and to every monitor
+watching the status code, which would see a run of "wrong passwords" for
+every client of the deployment.
+
+Two further defects sat behind it. The account-level failed-attempt counter
+was **never called** by the service, and it would have locked an account on
+its *first* wrong password (`locked_until` was set on every failure), it was a
+read-modify-write that lost an increment when two requests failed at the same
+moment, and it took `lockout_minutes` while the rate limiter's window is in
+**seconds**. `record_successful_login` fell through to `self._row_to_dict(row)`
+after its `except` block, so a failed query or commit raised
+`UnboundLocalError`/`AttributeError` instead of reporting the failure.
+
+**The store and the account are now different values.** The repository raises
+`UserStoreUnavailableError` for a read or a write that failed at the
+database; an account that simply does not exist still returns `None`. The
+service catches the store failure **before** the generic handler and answers
+`STATUS_UNAVAILABLE` with an `ERROR` log line and a `LOGIN_STORE_UNAVAILABLE`
+audit event. That path deliberately does **not** call
+`rate_limiter.record_attempt`: an attempt the platform never evaluated
+against the store is not a credential guess, and counting it would turn a
+database outage into a `429` after five attempts and would leave the clients
+of the deployment throttled after the database recovered.
+
+**Two paths that must not become an existence oracle** were closed at the same
+time. A `503` says "the platform is broken", and the platform is only broken
+for an account that *exists* — so a failure that can only happen on an
+existing row would turn the `503` into "this username exists". A row whose
+**role** the platform does not know, and a row whose **hash** it cannot
+evaluate, are both reported in the log and answered as a rejected credential
+(`401`), never as an availability error. The **counter write** is caught
+inside its own branch, not by the outer store-failure handler: a counter
+write is only ever issued for an account that exists, so letting its failure
+escape would answer `503` for a known account and `401` for an unknown one —
+the `503` would itself become the oracle. A failed counter write therefore
+does not change the verdict (the credentials really are wrong), and a failed
+counter reset does not change it either (the credentials really are right,
+and refusing a valid login because a bookkeeping write failed would take the
+platform's own control surface offline with it). Both are named in the log and
+in the audit trail as `LOGIN_COUNTER_WRITE_FAILED`.
+
+**The HTTP contract** is now explicit and is enforced by the route:
+
+| Service status | HTTP | Body |
+| :--- | :--- | :--- |
+| `INVALID_CREDENTIALS` | 401 | "Incorrect username or password." |
+| `ACCOUNT_LOCKED` | 401 | *the same body* — only an existing account can be locked, so a distinct code would reveal which usernames exist |
+| `RATE_LIMITED` | 429 | "Too many login attempts. Please try again later." (with `Retry-After`) |
+| `UNAVAILABLE` | 503 | "The identity service is temporarily unavailable. Please try again." |
+
+The frontend follows the same contract: `login()` returns a discriminated
+`LoginOutcome` that carries the status, and `LoginView.tsx` prints a distinct
+message for a rejected credential, a throttle and an unavailable identity
+service, so an outage is no longer reported to the operator as a wrong
+password.
+
+One **production defect** was found while doing this: `_row_to_dict` was an
+instance method while `_account_from_row` was a `@staticmethod` that called it,
+so every login of an **existing** account raised `TypeError: _row_to_dict()
+missing 1 required positional argument: 'row'` and answered `503`. The
+helper is a `@staticmethod` now, and the row-to-account conversion is
+exercised by a test.
+
+### F-20 — MEDIUM — RESOLVED — The readiness probe could not see a stale database
+
+`check_database_readiness` verified that every table of the ORM metadata
+exists. The `alembic_version` table was in the expected set, but its
+*content* was never read: a database at revision `002_user_accounts` whose
+tables happen to all exist read as `complete`. A migration that adds a
+**column** rather than a table is invisible to a table list, so a deployment
+that is behind the release can be reported as ready.
+
+The probe now evaluates the store in gates, each stronger than the last, and
+answers one of five reasons: `unconfigured`, `unreachable`, `schema_missing`,
+`revision_unknown` and `revision_mismatch`, beside the `complete` success.
+The **expected** revision is read from the migration scripts on disk — a file
+read with no database connection and no migration run — and the **current**
+revision is read from the `alembic_version` table, and only when every table
+exists, because a database that is missing a table has no version table to
+read from either. Both revisions are named in the answer, so the operator sees
+how far behind the database is and not only that something is missing:
+
+```json
+{
+  "status": "not_ready",
+  "database": "revision_mismatch",
+  "reason": "DATABASE_MIGRATION_MISMATCH",
+  "current_revision": "002_user_accounts",
+  "expected_revision": "003_revoked_tokens"
+}
+```
+
+**The application still never migrates.** The probe reads; the `migrate`
+service of the deployment writes. It does not stamp a revision and it does not
+run a migration: applying the schema stays an explicit operator action.
+
+**No new migration was needed.** The `users` table already carries
+`failed_login_attempts` and `locked_until` from `002_user_accounts`, and
+`alembic_version` already exists, so every design above uses columns and a
+table that are already there.
+
 ---
 
 ## 10. Coverage of the Platform Mission (`AGENTS.md` §1)
@@ -1338,6 +1446,23 @@ are covered by eight tests. An unreachable view fabricated the active
 configuration file (F-18); it was removed, and the Plant Configuration
 screen that replaced it now reads a real, read-only topology endpoint.
 
+A later pass over the login path and the readiness probe found two defects of
+the same shape — a state reported as something it is not. **A database outage
+was reported as a wrong password** (F-19): the identity repository swallowed
+every failure and returned "no such account", so the operator and every
+monitor watching the status code could not tell a mistyped password from a
+PostgreSQL outage. The store and the account are now different values, the
+outage answers `503` as an availability error and does not spend the throttle
+budget, and the account-level lockout — which was dead code, would have
+locked an account on its first wrong password, and lost an increment under
+concurrency — is implemented as one atomic statement in seconds against the
+columns the schema already carries. **The readiness probe could not see a
+stale database** (F-20): it verified that every table existed and read
+nothing of the recorded migration revision, so a database behind the release
+read as ready whenever the release added a column rather than a table. The
+probe now names the current and the expected revision, and it still never
+writes one and never runs a migration.
+
 ### 11.2 Recommended actions, in order
 
 1. ~~**Close the migration-metadata gap** (F-03). Add `target_metadata` and an
@@ -1397,6 +1522,20 @@ screen that replaced it now reads a real, read-only topology endpoint.
    closed: the speed factor has one documented range that every boundary
    that accepts one enforces, and the screen reads the factor in force and
    sets it through the `SET_SPEED` control.~~
+8. ~~**Separate the identity store from the credential verdict, and make the
+   account lockout real** (F-19).~~ **Done.** A store that cannot be reached
+   is an availability error (`503`) and never a wrong password (`401`), the
+   attempt it never evaluated does not spend the throttle budget, and the
+   account-level counter lives in the database, is written by one atomic
+   statement in seconds, never locks an account on its first failure, and is
+   reset by the next successful login. The lock itself is never announced to
+   the client, because only an existing account can be locked.
+9. ~~**Make the readiness probe read the migration revision** (F-20).~~ **Done.**
+   The probe answers one of five reasons and names both the current and the
+   expected revision, so a database that holds every table but is behind the
+   release is no longer reported as ready. The expected revision is a file
+   read; the probe never writes a revision and never runs a migration, and no
+   new migration was needed.
 
 ---
 

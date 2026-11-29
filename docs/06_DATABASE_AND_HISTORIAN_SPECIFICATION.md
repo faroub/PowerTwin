@@ -148,6 +148,35 @@ an explicit operator action, started with `docker compose up -d migrate`, and
 the same command is the one the release job runs against an ephemeral
 TimescaleDB.
 
+### 5.7 Readiness Contract
+
+`/health/readiness` evaluates the store in gates, each one stronger than the
+last, so that the operator can tell a configuration problem from an outage, an
+unmigrated database from a stale one, and a database that is behind the
+release from one that is complete:
+
+| Gate | `database` value | `reason` | Meaning |
+| --- | --- | --- | --- |
+| URL resolved | `unconfigured` | `DATABASE_UNCONFIGURED` | the application resolved no database URL |
+| connection established | `unreachable` | `DATABASE_UNREACHABLE` | the database answers the URL but not the connection |
+| every table of the ORM metadata exists | `schema_missing` | `DATABASE_SCHEMA_MISSING` | the migrations of the release have not been applied; the missing tables are named |
+| a revision is recorded | `revision_unknown` | `DATABASE_MIGRATION_UNKNOWN` | every table exists, but the database records no revision |
+| the recorded revision is the head | `revision_mismatch` | `DATABASE_MIGRATION_MISMATCH` | every table exists, but the database is behind the release; both revisions are named |
+| everything passed | `complete` | — | the database carries the schema **and** the revision of the release |
+
+The revision gate exists because the table list cannot see a migration that
+adds a **column** rather than a table: such a database holds every table the
+models declare and is still behind the release.
+
+The **expected** revision is read from the migration scripts on disk
+(`backend/alembic.ini`, head `003_revoked_tokens`), which is a file read with
+no database connection and no migration run. The **current** revision is read
+from the `alembic_version` table, and only when every table exists — a
+database that is missing a table has no version table to read from either.
+
+The probe never writes. It does not stamp a revision and it does not run a
+migration: applying the schema stays an explicit operator action.
+
 ---
 
 ## 6. Implemented Historian Query API
