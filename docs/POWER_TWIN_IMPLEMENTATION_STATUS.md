@@ -221,9 +221,9 @@ configuration model now carries an `illustrative: bool` field that defaults to
 under-labelled plant, the plant factory carries the marker into the runtime
 equipment metadata, both shipped example configurations state it explicitly,
 and `tests/test_illustrative_parameters.py` asserts all of that. The label
-does not yet reach the operator's screen, because the HMI has no
-topology-configuration API; that is recorded in
-`docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.10.
+also reaches the operator's screen: the topology API reports the marker and the
+Plant Configuration view of the HMI renders it. The screens that do not yet
+carry it are recorded in `docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.10.
 
 **Item 2 of an earlier revision — "Build the frontend component suite and the
 Playwright end-to-end path, then raise the enforced floor" — is closed.** The

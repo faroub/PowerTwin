@@ -4,9 +4,9 @@
 
 PowerTwin provides three deployment profile configuration templates:
 
-1. **Developer Workstation** ([deployment/profiles/developer_workstation.yaml](file:///home/faroub/Documents/Projects/PowerTwin/deployment/profiles/developer_workstation.yaml)): Fast feedback, local development.
-2. **Industrial On-Premises Server** ([deployment/profiles/industrial_server.yaml](file:///home/faroub/Documents/Projects/PowerTwin/deployment/profiles/industrial_server.yaml)): Hardened production server deployment. Hardware integration remains **strictly disabled**.
-3. **Isolated CIL Test Environment** ([deployment/profiles/cil_test_environment.yaml](file:///home/faroub/Documents/Projects/PowerTwin/deployment/profiles/cil_test_environment.yaml)): Laboratory test rig bound strictly to loopback (`127.0.0.1:5020`).
+1. **Developer Workstation** ([deployment/profiles/developer_workstation.yaml](../deployment/profiles/developer_workstation.yaml)): Fast feedback, local development.
+2. **Industrial On-Premises Server** ([deployment/profiles/industrial_server.yaml](../deployment/profiles/industrial_server.yaml)): Hardened production server deployment. Hardware integration remains **strictly disabled**.
+3. **Isolated CIL Test Environment** ([deployment/profiles/cil_test_environment.yaml](../deployment/profiles/cil_test_environment.yaml)): Laboratory test rig bound strictly to loopback (`127.0.0.1:5020`).
 
 ---
 

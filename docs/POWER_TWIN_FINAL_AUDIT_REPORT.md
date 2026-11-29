@@ -881,10 +881,12 @@ plant and on every one of their items, and `tests/test_illustrative_parameters.p
 marker is derived and reconciled, and that the factory carries the marker into
 the runtime equipment.
 
-*Residual limitation.* The HMI has no topology-configuration API yet, so the
-marker is not shown to the operator on screen. The label reaches the
-configuration file, the runtime equipment metadata, the historian and the
-build log; presenting it in the HMI is recorded in
+*Residual limitation.* The marker reaches the operator on the Plant
+Configuration screen of the HMI, which renders it as "ILLUSTRATIVE — NOT
+VALIDATED AGAINST AUTHORITATIVE DATA"; it is not shown on the other screens
+that carry the plant's data. The label reaches the configuration file, the
+runtime equipment metadata, the historian, the build log and the topology API;
+the reach that is still missing is recorded in
 `docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.10.
 
 ### F-11 — LOW — RESOLVED — The repository is linted with one declared style

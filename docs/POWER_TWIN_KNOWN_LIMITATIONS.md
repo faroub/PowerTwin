@@ -471,7 +471,7 @@ in the trail itself, which the old design could not offer. A reader of the
 trail must treat such an entry as "attempted, outcome unknown", never as
 "action refused".
 
-### 4.10 The Illustrative Label Does Not Yet Reach the Operator's Screen
+### 4.10 The Illustrative Label Reaches Only Some Of The Operator's Screens
 
 `AGENTS.md` §2.14 requires illustrative parameters to be clearly labelled. The
 label is now carried by the data rather than by prose alone: every topology
@@ -482,11 +482,19 @@ plant, the plant factory carries the marker into the runtime
 shipped example configurations state it explicitly.
 `tests/test_illustrative_parameters.py` asserts all of that.
 
-What is still missing is the last step: the HMI has no topology-configuration
-API, so the operator does not see the marker on screen. The label reaches the
-configuration file, the runtime equipment metadata, the historian and the
-build log, but a viewer of the HMI is told the data is *simulated* without
-being told that the *parameters* are illustrative.
+The label also reaches the operator's screen: the topology API
+(`GET /api/v1/topology`) reports the plant-level marker and the marker of
+every equipment item, and the **Plant Configuration** view of the HMI renders
+the plant's marker as "ILLUSTRATIVE — NOT VALIDATED AGAINST AUTHORITATIVE
+DATA" against a plant that declares itself validated.
+
+What is still missing is the wider reach: the marker is shown on the Plant
+Configuration screen (and on the warranty screen, for the degradation model
+behind its verdict), but not on the other views that show the plant's data.
+An operator reading a telemetry, single-line-diagram or alarm screen is told
+the data is *simulated*, without being told there that the *parameters* behind
+it are illustrative, and has to open the Plant Configuration screen to learn
+it.
 
 ### 4.11 The Base Image Carries Upstream Advisories That Debian Has Not Fixed
 

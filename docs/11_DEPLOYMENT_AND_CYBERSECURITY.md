@@ -43,8 +43,8 @@ To enforce Safety Rule **SR-003** and **SR-012**:
   - `Admin`: Full configuration access, scenario loading, plugin management, and audit log inspection.
 - Role permissions are enforced server-side by `backend.app.core.authentication`. The frontend role keys match the backend role enum values; UI visibility is a convenience only and never grants authority.
 - User accounts and credential hashes are stored in the database via `backend/app/core/users.py`.
-- Production accounts are provisioned with `scripts/seed_users.py` (run once after database migration). The script accepts a plain password via `POWERTWIN_DEV_PASSWORD` in development mode only and never embeds credentials in the source or the frontend build.
-- In development mode, a process-scoped random password is generated per run. The developer password is not written to any configuration file, to `.env`, or to the frontend build output.
+- Production accounts are provisioned with `scripts/seed_users.py` (run once after database migration). The script takes the administrator's password on the command line (`--admin-password`) or through `POWERTWIN_ADMIN_PASSWORD`, and never embeds credentials in the source or the frontend build.
+- In development mode, the shared password of the three local-only accounts is either supplied by the operator through the ignored `.env` file (`POWERTWIN_DEV_PASSWORD`, handed to the backend service alone) or generated as a process-scoped random secret when none is supplied. The value is never written to a tracked configuration file, never reaches the database, the migration service or the frontend build output, and is never logged. A production process ignores the variable entirely and resolves its identities from the database alone.
 - Authentication is rate-limited and rejects empty, malformed, or expired tokens. Every successful and failed login attempt is appended to the audit trail.
 
 The throttle measures one identity per login attempt: the client identity of

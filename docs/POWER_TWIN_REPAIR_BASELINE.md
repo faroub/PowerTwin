@@ -33,79 +33,79 @@ All findings were verified against the checked-out repository state. Each item h
 ## 3. Detailed Defect Analysis & Reproduction
 
 ### PT-001: Hardcoded Backend Coverage Reporting in CI Output
-- **File Involved**: [.github/workflows/reusable-backend.yml](file:///home/faroub/Documents/Projects/PowerTwin/.github/workflows/reusable-backend.yml) (`jobs.backend-test.steps.cov`)
+- **File Involved**: [.github/workflows/reusable-backend.yml](../.github/workflows/reusable-backend.yml) (`jobs.backend-test.steps.cov`)
 - **Root Cause**: The step extracts coverage by echoing `echo "percentage=90" >> $GITHUB_OUTPUT` regardless of actual `coverage.xml` content.
 - **Impact**: Coverage drops are masked in GitHub Action job outputs.
 - **Fix Dependency**: None.
 - **Preserved Functionality**: XML coverage artifact upload.
 
 ### PT-002: Security Audit False Positive Suppression
-- **File Involved**: [.github/workflows/security.yml](file:///home/faroub/Documents/Projects/PowerTwin/.github/workflows/security.yml) (`jobs.dependency-audit`)
+- **File Involved**: [.github/workflows/security.yml](../.github/workflows/security.yml) (`jobs.dependency-audit`)
 - **Root Cause**: Commands use `pip-audit ... || true` and `npm audit ... || true`, causing the workflow step to return exit code 0 even when critical vulnerabilities exist.
 - **Impact**: Vulnerable dependencies pass security gates silently.
 - **Fix Dependency**: None.
 
 ### PT-003: Non-Standard Placeholder SBOM Generation
-- **File Involved**: [.github/workflows/release.yml](file:///home/faroub/Documents/Projects/PowerTwin/.github/workflows/release.yml) (`jobs.release-build`)
+- **File Involved**: [.github/workflows/release.yml](../.github/workflows/release.yml) (`jobs.release-build`)
 - **Root Cause**: Uses `echo '{"name": "PowerTwin"...}' > sbom.json` instead of a standardized SBOM generator.
 - **Classification**: Design Limitation / Low Risk.
 
 ### PT-004: Missing RBAC Authentication Middleware on Simulation Control API
-- **Files Involved**: [backend/app/api/v1/simulation_ctrl.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/api/v1/simulation_ctrl.py) (`dispatch_simulation_control`), [backend/app/core/rbac.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/core/rbac.py)
+- **Files Involved**: [backend/app/api/v1/simulation_ctrl.py](../backend/app/api/v1/simulation_ctrl.py) (`dispatch_simulation_control`), [backend/app/core/rbac.py](../backend/app/core/rbac.py)
 - **Root Cause**: Route handler accepts POST requests without checking `UserSession` or `Permission.MODIFY_SIMULATION`.
 - **Impact**: Unauthorized REST requests can trigger simulation pause/reset.
 - **Fix Dependency**: PT-013 (HMI API wiring).
 
 ### PT-005: Incomplete Domain Task State Serialization in Simulation Snapshot
-- **Files Involved**: [backend/app/simulation/task.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/simulation/task.py) (`SimulationTask.get_task_state`, `set_task_state`), [plugins/generic_battery.py](file:///home/faroub/Documents/Projects/PowerTwin/plugins/generic_battery.py), [plugins/generic_pcs.py](file:///home/faroub/Documents/Projects/PowerTwin/plugins/generic_pcs.py)
+- **Files Involved**: [backend/app/simulation/task.py](../backend/app/simulation/task.py) (`SimulationTask.get_task_state`, `set_task_state`), [plugins/generic_battery.py](../plugins/generic_battery.py), [plugins/generic_pcs.py](../plugins/generic_pcs.py)
 - **Root Cause**: `get_task_state()` only serializes execution counts and enabled flags, omitting domain variables (`soc_pct`, `voltage_v`, `current_a`, `igbt_temp_c`).
 - **Impact**: Restoring a snapshot resets engine time but leaves physical variables un-restored.
 - **Fix Dependency**: PT-006 (Equipment Instance Linking).
 
 ### PT-006: Duplicate Unlinked Battery and PCS Instance Creation in Topology Factory
-- **Files Involved**: [backend/app/topology/factory.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/topology/factory.py) (`PlantTopologyFactory.build_plant`)
+- **Files Involved**: [backend/app/topology/factory.py](../backend/app/topology/factory.py) (`PlantTopologyFactory.build_plant`)
 - **Root Cause**: Instantiates `GenericBatterySystemModel` into `battery_systems` list and separately creates `GenericBatteryPlugin` task instances. The two instances are not linked or shared.
 - **Impact**: Simulation scheduler steps the task instance while EMS/PPC queries the unstepped model instance.
 - **Fix Dependency**: Crucial prerequisite for PT-005, PT-007, PT-009.
 
 ### PT-007: Implicit 1-Hour Time Window Clamping in Available Power Limits
-- **Files Involved**: [backend/app/models/battery/system.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/models/battery/system.py) (`GenericBatterySystemModel.get_available_power_limits`)
+- **Files Involved**: [backend/app/models/battery/system.py](../backend/app/models/battery/system.py) (`GenericBatterySystemModel.get_available_power_limits`)
 - **Root Cause**: Calculates `max_ch_power_from_energy = headroom_energy_wh / self.config.charge_efficiency` assuming a 1-hour discharge/charge window ($1\text{ h}$).
 - **Impact**: Clamps high C-rate instantaneous power on multi-MW battery containers during short simulation ticks.
 - **Fix Dependency**: PT-006.
 
 ### PT-008: Conflation of AC Terminal Power and Efficiency-Adjusted DC Power in Inverter Ramp Limiter
-- **Files Involved**: [backend/app/models/pcs/pcs_model.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/models/pcs/pcs_model.py) (`GenericPCSModel.step`)
+- **Files Involved**: [backend/app/models/pcs/pcs_model.py](../backend/app/models/pcs/pcs_model.py) (`GenericPCSModel.step`)
 - **Root Cause**: During charging, `self.actual_p_w = p_actual_next / efficiency`. On the subsequent tick, `p_delta = accepted_p - actual_p` subtracts the efficiency-adjusted DC power from AC setpoint.
 - **Impact**: Creates ramp limiter inaccuracy during charging cycles.
 - **Fix Dependency**: None.
 
 ### PT-009: Single-Battery Power Limit Evaluation in EMS Dispatch Feasibility Check
-- **Files Involved**: [backend/app/controllers/ems.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/controllers/ems.py) (`EnergyManagementSystem.check_feasibility`)
+- **Files Involved**: [backend/app/controllers/ems.py](../backend/app/controllers/ems.py) (`EnergyManagementSystem.check_feasibility`)
 - **Root Cause**: Evaluates `battery.get_available_power_limits()` on a single `battery: GenericBatterySystemModel` parameter instead of summing available power across all active containers in `plant.battery_systems`.
 - **Impact**: Plant discharge capability is artifically capped at Container 01's capacity on multi-container plants.
 - **Fix Dependency**: PT-006, PT-007.
 
 ### PT-010: Key Collision on Plugin ID in Active Plugins Map for Multi-Instance Equipment
-- **Files Involved**: [plugins/registry.py](file:///home/faroub/Documents/Projects/PowerTwin/plugins/registry.py) (`PluginRegistry.create_and_initialize`, `enable_plugin`)
+- **Files Involved**: [plugins/registry.py](../plugins/registry.py) (`PluginRegistry.create_and_initialize`, `enable_plugin`)
 - **Root Cause**: `self._active_plugins[plugin_id] = plugin` uses static `plugin_id` (e.g. `'generic_battery_v1'`) as dictionary key instead of instance name/equipment_id (e.g. `'CONTAINER_01'`).
 - **Impact**: Instantiating multiple containers overwrites earlier instances in `_active_plugins`.
 - **Fix Dependency**: None.
 
 ### PT-011: Unlinked Modbus CIL Command Register to Plant Controller Dispatch Loop
-- **Files Involved**: [backend/app/communication/gateway_service.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/communication/gateway_service.py) (`ProtocolGatewayService.process_external_command`)
+- **Files Involved**: [backend/app/communication/gateway_service.py](../backend/app/communication/gateway_service.py) (`ProtocolGatewayService.process_external_command`)
 - **Root Cause**: External Modbus writes update `modbus_server.register_values[address]` and log entries, but the setpoints are never forwarded to `plant.ems.dispatch_step()` or `plant.ppc`.
 - **Impact**: CIL controller setpoints written over Modbus do not affect plant simulation physics.
 - **Fix Dependency**: PT-009.
 
 ### PT-012: Popped Buffer Data Loss on Database Flush Transaction Failure
-- **Files Involved**: [backend/app/historian/service.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/historian/service.py) (`HistorianService.flush_buffer_to_db`)
+- **Files Involved**: [backend/app/historian/service.py](../backend/app/historian/service.py) (`HistorianService.flush_buffer_to_db`)
 - **Root Cause**: Pops items from queue via `get_nowait()` before `session.commit()`. If DB commit fails, popped items are lost.
 - **Impact**: Violates zero data loss policy if DB connection drops mid-flush.
 - **Fix Dependency**: None.
 
 ### PT-013: Hardcoded Static Telemetry in HMI Overview API Endpoint
-- **Files Involved**: [backend/app/api/v1/overview.py](file:///home/faroub/Documents/Projects/PowerTwin/backend/app/api/v1/overview.py) (`get_plant_overview`)
+- **Files Involved**: [backend/app/api/v1/overview.py](../backend/app/api/v1/overview.py) (`get_plant_overview`)
 - **Root Cause**: Returns fixed static dict (`4.85 MW`, `64.5% SoC`) instead of querying active `BuiltPlantInstance`.
 - **Impact**: HMI Overview dashboard does not reflect live simulation state transitions.
 - **Fix Dependency**: PT-006, PT-009.
