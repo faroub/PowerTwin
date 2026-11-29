@@ -17,7 +17,7 @@ PowerTwin is packaged and deployed as a multi-container microservice application
 ```
 
 ### 1.1 Service Decomposition
-- **`backend`**: Python 3.12+ FastAPI app hosting the simulation engine, the REST API and the Modbus TCP protocol server. Runs as non-root user `powertwin`. **There is no WebSocket gateway** — the API registers 16 HTTP operations and no WebSocket route at all.
+- **`backend`**: Python 3.12+ FastAPI app hosting the simulation engine and the REST API. Runs as non-root user `powertwin`. **There is no WebSocket gateway** — the API registers 16 HTTP operations and no WebSocket route at all. **The backend does not host the Modbus TCP protocol server either**: the CIL gateway is a standalone component that the application never constructs and never starts, so a running backend opens no command-accepting socket (see `docs/08_COMMUNICATION_SPECIFICATION.md` §3.5).
 - **`frontend`**: Nginx web server serving the compiled React/TypeScript static build and proxying `/api/` and `/health` to `backend`. There is no WebSocket location and no `Upgrade` handling in the shipped nginx configuration.
 - **`timescaledb`**: TimescaleDB container for time-series metrics and audit persistence.
 - There is **no `redis` service**: `docker-compose.yml` defines `timescaledb`, `migrate`, `backend` and `frontend` and nothing else, and no Redis client appears anywhere in the source. The HMI reaches the platform over HTTP polling (2 s on `/api/v1/overview`, 5 s on `/health`), so there is no broadcast layer to decouple.
@@ -28,7 +28,7 @@ PowerTwin is packaged and deployed as a multi-container microservice application
 
 To enforce Safety Rule **SR-003** and **SR-012**:
 1. **Internal Container Network**: the `timescaledb` service binds exclusively to an isolated internal Docker bridge network with zero exposed host ports.
-2. **Local Interface Binding**: In development and simulation-only modes, the backend binds its HTTP listener strictly to `127.0.0.1` or the container internal gateway. Production deployments bind to `127.0.0.1` or an explicit documented trusted host; `0.0.0.0` (all interfaces) is rejected at startup by the safety invariants.
+2. **Local Interface Binding**: In development and simulation-only modes, the backend binds its HTTP listener strictly to `127.0.0.1` or the container internal gateway. Production deployments bind to `127.0.0.1` or an explicit documented trusted host; `0.0.0.0` (all interfaces) is rejected at startup by the safety invariants. A **host** run binds `127.0.0.1`: a host process that binds every interface exposes the writable control API to the whole network. The container is a different case and is left as it is — the backend image binds every interface *inside* the container and Compose publishes the port to `127.0.0.1` on the host, so that bind never reaches a host network.
 3. **Hardware Network Separation**: Physical network interfaces connected to field networks (if ever authorized in future phases) must reside on isolated physical NICs completely segregated from the application management network.
 
 ---
@@ -347,6 +347,15 @@ become a publicly known credential the moment the template is copied verbatim.
 Both templates bind the API server and the protocol gateway to `127.0.0.1`, and
 `ALLOW_EXTERNAL_MODBUS_WRITES=False` is present in both, so the external
 controller write path is never enabled by copying a template.
+
+The YAML templates `configs/dev.yaml` and `configs/prod.yaml` follow the same
+rule: both bind the API server to `127.0.0.1`, neither binds anything to every
+interface, and both keep `allow_external_modbus_writes: false`. The
+`configs/dev.yaml` template also states that the CIL gateway is a standalone
+component that the application never starts, and carries the gateway's own
+defaults — disabled, loopback, writes off — so that an operator who copies the
+template sees the whole contract in one file. A test asserts each of these, so
+the setting cannot drift back to a non-loopback bind without the suite failing.
 
 **Known limitations.**
 

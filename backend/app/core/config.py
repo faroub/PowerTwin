@@ -180,18 +180,32 @@ class Settings(BaseSettings):
     ]
 
     # Protocol Gateway & CIL Settings (Safety Invariants)
+    #
+    # The CIL gateway is a **standalone** component. The application never
+    # constructs it and never starts it, so this setting does not start a
+    # gateway: it decides whether a gateway that an operator or a test starts
+    # on purpose opens its listener. The two settings below are independent
+    # enablements — opening the listener and allowing writes are two separate,
+    # deliberate operator actions — and both are off by default.
     PROTOCOL_GATEWAY_ENABLED: bool = Field(
         default=False,
         description=(
-            "Starts the loopback Modbus TCP CIL gateway. Disabled by default: no "
-            "socket is opened until an operator explicitly enables it."
+            "Enables the listener of a standalone Modbus TCP CIL gateway that an "
+            "operator or a test starts explicitly. The application never starts "
+            "the gateway and never opens the socket on its own. Disabled by "
+            "default: no socket is opened until an operator explicitly enables it "
+            "and starts the gateway."
         ),
     )
     ALLOW_EXTERNAL_MODBUS_WRITES: bool = Field(
         default=False, description="Disabled by default; requires explicit CIL configuration"
     )
     PROTOCOL_GATEWAY_HOST: str = Field(
-        default="127.0.0.1", description="Bound strictly to loopback by default"
+        default="127.0.0.1",
+        description=(
+            "Bound strictly to loopback by default. A non-loopback bind is refused "
+            "by the gateway itself and by the safety invariants."
+        ),
     )
     PROTOCOL_GATEWAY_PORT: int = Field(default=5020, description="Modbus TCP Server port")
 

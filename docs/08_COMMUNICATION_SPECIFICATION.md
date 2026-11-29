@@ -10,6 +10,13 @@ never scans a network and never addresses physical equipment. Every write that
 reaches the simulation passes a command validation boundary first, and every
 accepted or rejected write is written to an auditable log.
 
+**The gateway is a standalone component.** The application does not construct
+it, does not start it and does not open its socket. `PROTOCOL_GATEWAY_ENABLED`
+does not start a gateway either: it decides whether a gateway that an operator
+or a test starts *on purpose* opens its listener. The normal application
+lifecycle therefore opens no command-accepting socket at all — see
+[section 3.5](#35-lifecycle).
+
 **Status of the protocol emulators described in this document:**
 
 | Emulator | Status | Notes |
@@ -117,7 +124,7 @@ Read code `0x01` (basic) returns objects 0x00–0x02; read code `0x02`
 
 | Setting | Environment variable | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| Listener enabled | `PROTOCOL_GATEWAY_ENABLED` | `False` | When false, no socket is opened at all. |
+| Listener enabled | `PROTOCOL_GATEWAY_ENABLED` | `False` | When false, no socket is opened at all. The setting does **not** start a gateway — see [section 3.5](#35-lifecycle). |
 | Bind host | `PROTOCOL_GATEWAY_HOST` | `127.0.0.1` | Must be a loopback address. |
 | Bind port | `PROTOCOL_GATEWAY_PORT` | `5020` | TCP port of the listener. |
 | External writes | `ALLOW_EXTERNAL_MODBUS_WRITES` | `False` | When false, every write is rejected with `SLAVE_FAILURE`. |
@@ -126,6 +133,42 @@ Read code `0x01` (basic) returns objects 0x00–0x02; read code `0x02`
 `configs/cil_external_ppc_config.yaml` mirrors these settings and carries the
 same register map as the implementation; the map is verified against
 `DEFAULT_REGISTER_MAP` in the code.
+
+### 3.5 Lifecycle
+
+The gateway is started **only by an explicit caller**. There are exactly two
+ways to reach it in this repository, and neither of them is the application:
+
+| Caller | What it does | Where |
+| :--- | :--- | :--- |
+| The application start-up and shutdown path | **Nothing.** It never constructs the gateway and never calls `start_gateway()`. | `backend/app/main.py` |
+| The demonstration controller | Constructs a gateway, starts the listener on the loopback interface, runs three control cycles and stops it. | `backend/app/communication/example_external_controller.py` |
+| The test suite | Constructs a gateway and drives it, over a real loopback socket where the test needs one. | `tests/test_cil_gateway_lifecycle.py`, `tests/test_protocol_gateway*.py` |
+
+Three consequences follow, and each of them is a property the test suite
+asserts:
+
+* **The normal application lifecycle opens no command-accepting socket.** The
+  API, the simulation engine and the historian come up without any Modbus
+  listener existing. There is no socket for an external controller to connect
+  to, and no way to reach the plant through the protocol layer by accident.
+* **`PROTOCOL_GATEWAY_ENABLED` is a permission, not an action.** It decides
+  whether a gateway that a caller started on purpose opens its listener. It
+  never starts one. A gateway that is constructed and started while the
+  setting is off still opens no socket — the server refuses before the socket
+  is created.
+* **Opening the listener and allowing writes are two separate enablements.**
+  `PROTOCOL_GATEWAY_ENABLED` opens the socket; `ALLOW_EXTERNAL_MODBUS_WRITES`
+  decides whether a write that arrives on it is accepted. Both are off by
+  default, and enabling the first does not enable the second: a gateway whose
+  listener is open refuses every write with `REJECTED_WRITES_DISABLED` and
+  records the refusal in the audit trail.
+
+Starting the gateway from the application start-up path would be a change to
+the external interface and to the safety boundary. It therefore requires an
+explicit approval under `AGENTS.md` §7.5, a deliberate operator enablement
+that cannot be reached by an accident of configuration, and a safety review.
+It has not been done, and the test suite fails if it is.
 
 ---
 
@@ -296,6 +339,11 @@ audited as well, so that no attempt is invisible.
 
 * **Default server state**: the listener is disabled and bound to `127.0.0.1`.
   No socket is opened until `PROTOCOL_GATEWAY_ENABLED` is explicitly set.
+* **The gateway is outside the application lifecycle**: the application never
+  constructs the gateway and never starts its listener, so a normal run of the
+  platform exposes no command-accepting socket at all. Starting it from the
+  application is an external-interface and safety-boundary change and needs an
+  explicit approval (see [section 3.5](#35-lifecycle)).
 * **Hardware prohibition**: the gateway acts exclusively as a server. It never
   initiates a client connection, performs an ARP discovery or transmits a
   packet onto a physical local network.

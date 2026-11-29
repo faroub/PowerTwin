@@ -20,7 +20,9 @@ and `AUTOMATIC_DEVICE_DISCOVERY_ENABLED` are compile-time constants set to
 `False` and are never read from configuration, so no configuration file, API
 request or environment variable can enable them. The only network listener that
 accepts commands is the CIL protocol gateway, which is bound to loopback and
-which refuses to accept writes on a non-loopback interface.
+which refuses to accept writes on a non-loopback interface — and which the
+application itself never starts, so a running backend opens no such listener at
+all (§2.5).
 
 No model in this platform has been validated against a manufacturer's certified
 test data. **No manufacturer-accuracy claim is made for any model**, and the
@@ -58,6 +60,7 @@ vendor plugins are derived from publicly available datasheet specifications.
 ### 2.5 CIL Protocol Gateway & Network Scope
 
 - **Loopback Isolation**: The Modbus TCP CIL server is bound strictly to loopback (`127.0.0.1:5020`).
+- **Standalone, Not Part of the Application Lifecycle**: The gateway is a library component that the application never constructs and never starts. A running backend therefore opens **no** command-accepting socket at all; `PROTOCOL_GATEWAY_ENABLED` is a permission that decides whether a gateway an operator or a test starts on purpose opens its listener, not an action that starts one. Starting the gateway from the application start-up path would be an external-interface and safety-boundary change, and needs an explicit approval under `AGENTS.md` §7.5 together with a deliberate operator enablement and a safety review. See `docs/08_COMMUNICATION_SPECIFICATION.md` §3.5.
 - **Protocol Support**: Only Modbus TCP holding registers are implemented. The OPC UA and MQTT adapter contracts exist as abstract interface specifications; **no adapter for either protocol is implemented**.
 - **Single Controller**: The gateway models one external controller connection. Multi-client arbitration, redundant controllers and controller-failover voting are **NOT IMPLEMENTED**.
 
