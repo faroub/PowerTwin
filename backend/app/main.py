@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api import health, router
+from backend.app.core.auth_development import warn_if_dev_password_ignored_in_production
 from backend.app.core.config import settings
 from backend.app.core.logging import setup_logging
 from backend.app.core.operator_journal import close_operator_journal
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Lifespan context manager for startup and shutdown events."""
     setup_logging(log_level=settings.LOG_LEVEL, json_logs=settings.JSON_LOGS)
     validate_safety_invariants()
+    warn_if_dev_password_ignored_in_production()
     safety_report = get_safety_report()
     print("===========================================================")
     print(f"  STARTING {settings.PROJECT_NAME}")

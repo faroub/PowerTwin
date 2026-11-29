@@ -2,10 +2,11 @@
 
 These accounts are only ever created, accompanied or accepted while the
 application runs in the **development** or **testing** environment. No static,
-weak credentials are embedded in the package: a shared default password is
-generated once per process startup (or overridden via the environment); the
-password value itself is never reported in the console log, so the values are
-never written to product source and never survive a process restart.
+weak credentials are embedded in the package: the operator supplies the shared
+password through the ignored `.env` file, and a process that receives none
+generates a random one for its own lifetime. The password value itself is
+never reported in the console log, so the values are never written to product
+source and never survive a process restart.
 
 Production deployments provision their own identities through the migration
 seeding script (`scripts/seed_users.py`).
@@ -35,14 +36,20 @@ def _dev_usernames() -> list[str]:
 def _dev_password() -> str:
     """Resolve the shared development password for this process.
 
-    A test/developer may override the value with the `POWERTWIN_DEV_PASSWORD`
-    environment variable; without it a process-scoped random secret is generated.
-    The secret is never reported in the console log: the log line may state that
-    a random default is in use, but it never carries the value itself.
+    The operator supplies the value through the ignored `.env` file, which
+    reaches the process as the `POWERTWIN_DEV_PASSWORD` environment variable.
+    The environment is read first, so an override always applies without
+    relying on a value captured at import time; the settings source is the
+    fallback for a process that reads its configuration from a file rather
+    than from the environment.
+
+    Without a value a process-scoped random secret is generated. The secret is
+    never reported in the console log: the log line may state that a random
+    default is in use, but it never carries the value itself.
     """
     global _generated_dev_password
 
-    shared = os.environ.get("POWERTWIN_DEV_PASSWORD")
+    shared = os.environ.get("POWERTWIN_DEV_PASSWORD") or settings.POWERTWIN_DEV_PASSWORD
     if shared:
         return shared
 
@@ -110,3 +117,22 @@ def validate_dev_environment() -> None:
             "production identities must be provisioned in the database.",
             settings.ENVIRONMENT,
         )
+
+
+def warn_if_dev_password_ignored_in_production() -> None:
+    """Report that a development password was supplied to a production process.
+
+    A production deployment resolves its identities from the database alone:
+    `AuthenticationService.dev_accounts` returns an empty mapping there, so the
+    supplied value is never used to authenticate anything. The operator is told
+    that the value is ignored, because a deployment that believes it has a
+    working local login has none. The value itself is never logged.
+    """
+    if settings.ENVIRONMENT != "production":
+        return
+    if not (os.environ.get("POWERTWIN_DEV_PASSWORD") or settings.POWERTWIN_DEV_PASSWORD):
+        return
+    logger.warning(
+        "POWERTWIN_DEV_PASSWORD is set but ignored: a production deployment "
+        "resolves its identities from the database only. The value is not logged."
+    )

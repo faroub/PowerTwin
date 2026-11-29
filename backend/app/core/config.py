@@ -116,6 +116,27 @@ class Settings(BaseSettings):
         default=900,
         description="Duration of an account lockout, in seconds.",
     )
+    # Development-only accounts
+    #
+    # The local-only accounts (`observer`, `engineer`, `admin`) share one
+    # password, and the operator supplies it through the ignored `.env` file.
+    # There is deliberately no default value: an unset variable makes the
+    # platform generate a random per-process password that it never logs and
+    # that the operator therefore cannot use, which is preferable to a
+    # hardcoded credential that would be published with the source.
+    #
+    # The value is only ever consulted outside production. A production
+    # deployment resolves its identities from the database alone
+    # (`scripts/seed_users.py`), and `AuthenticationService.dev_accounts`
+    # returns an empty mapping there, so the value has no effect at all in
+    # production even when it is set.
+    POWERTWIN_DEV_PASSWORD: str = Field(
+        default="",
+        description=(
+            "Shared password of the local development accounts. Read from the "
+            "ignored .env file; never set in production, and never logged."
+        ),
+    )
 
     # Authentication client identity
     #
