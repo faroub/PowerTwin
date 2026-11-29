@@ -71,6 +71,23 @@ following guarantees are part of the contract and are asserted by
 - **A pause does not delay a stop.** The loop waits for the pause to be
   lifted without holding the runner's action lock, so a stop that arrives
   during the wait is honoured promptly.
+- **A refused start leaves no run behind.** The engine refuses to start a
+  faulted simulation, and the runner then has to be exactly as it was
+  before the attempt: the run flag cleared and no thread retained. A runner
+  that reported a running loop that nothing drives would let the platform
+  believe that the plant is advancing, and the unstarted thread it kept
+  could never be joined. The refusal is passed on to the caller unchanged.
+- **A stop is not delayed by the pacing wait.** The wait between two ticks
+  is interruptible: a stop that arrives during it ends the wait at once
+  instead of at the end of the tick period. A wait that could not be
+  interrupted would make every stop take as long as one tick period.
+- **A run whose thread is alive is not a stopped run.** The run flag and the
+  execution thread are two different facts: the flag says that the loop was
+  asked to run and has not been stopped, the thread says that it is still
+  executing the tick it is in. The runner answers a stop with the liveness
+  of its thread, and the runtime handles that answer explicitly — a stop
+  whose thread outlived the timeout is reported as a failure, and the status
+  reports a run that is still ticking as running.
 
 The runner's action lock is always taken before the engine's execution lock.
 No simulation task, controller or physical model calls back into the runner,

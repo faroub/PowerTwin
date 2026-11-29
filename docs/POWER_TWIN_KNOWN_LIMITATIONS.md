@@ -564,11 +564,15 @@ findings at every severity.
 
 ### 4.12 The Runner Repairs a Set of Lifecycle Races, and the Control Endpoint Is Still Synchronous
 
-The runner now holds three lifecycle properties that it did not hold before:
+The runner now holds six lifecycle properties that it did not hold before:
 a stop is final (no tick starts behind the back of a stop), a start always
 leaves a loop that really ticks (a superseded thread cannot clear the state
-of the generation that replaced it), and a step advances the clock by exactly
-the number of ticks it was asked for. The contract is stated in
+of the generation that replaced it), a step advances the clock by exactly
+the number of ticks it was asked for, a refused start leaves no run behind
+(the runner rolls its state back and keeps no thread it never started), a
+stop is not delayed by the pacing wait (the wait between two ticks is
+interruptible), and a run whose thread is still alive is not reported as a
+stopped run. The contract is stated in
 `docs/04_SIMULATION_ENGINE_SPECIFICATION.md` §3.1 and asserted by
 `tests/test_simulation_runner.py` and `tests/test_simulation_runtime.py`.
 
@@ -581,6 +585,20 @@ What the repair does **not** change:
   **join**, not the acquisition of the action lock, so a task that never
   returns delays the stop indefinitely. A task that blocks forever is a bug
   in the task, and the platform does not yet police task runtimes.
+- **A stop that does not finish is a failure, not a completed stop.** The
+  runtime waits five seconds for the execution thread. If the thread is
+  still alive when the wait expires, the stop is reported as an error
+  (`SimulationError`, which the control endpoint answers with its existing
+  HTTP 500 / `EXECUTION_FAILED` detail) and the run is left as it is. A
+  step batch is refused for the same reason: a loop that is still ticking
+  would interleave with the batch, and the clock would advance by more
+  ticks than were asked for.
+- **A detached plant leaves its thread behind.** `SimulationRuntime.drop()`
+  and `shutdown()` detach the runner even when its thread outlived the
+  timeout, because the detach is the operator's wish and the thread is a
+  daemon that ends as soon as the tick it is in has finished. The anomaly
+  is written to the log at `ERROR` level rather than swallowed, and the
+  runtime no longer tracks that thread afterwards.
 - **The control endpoint executes a step synchronously.** `POST
   /simulation/control` runs the tick batch on the event loop thread, so a
   batch of 1000 ticks occupies the loop for roughly 3 s on the reference
