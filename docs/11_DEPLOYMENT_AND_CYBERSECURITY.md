@@ -70,7 +70,69 @@ never tracks them while production is running. The limiter fails with a
 `ValueError` at startup instead of silently disabling the throttle when the
 `LOGIN_RATE_LIMIT` and `LOGIN_LOCKOUT_SECONDS` configuration is unusable.
 
-### 3.1.1 Session Lifecycle and Logout
+### 3.1.1 The Account Lockout
+
+The throttle above lives in the memory of one process and a cluster shares
+none of it. It is also one budget per *client identity*, so an attacker who
+rotates client identities receives a fresh budget with every rotation. The
+**account lockout** is the shared backstop against that: the counter of the
+account lives in the `users` table, and every instance of the deployment sees
+the same number.
+
+The counter is written by **one atomic statement** (`UPDATE … RETURNING`), so
+two concurrent failures cannot lose an increment. The account is locked only
+once the counter reaches `LOGIN_ACCOUNT_LOCKOUT_THRESHOLD`, so a single wrong
+password never locks an account, and the lock expires after
+`LOGIN_ACCOUNT_LOCKOUT_SECONDS`. The duration is in **seconds** everywhere —
+the limiter window, the lockout and the repository argument alike — and the
+database builds the interval itself, so no value crosses a minute boundary by
+hand.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `LOGIN_ACCOUNT_LOCKOUT_THRESHOLD` | 5 | consecutive failures that lock the account; **must be at least 2** |
+| `LOGIN_ACCOUNT_LOCKOUT_SECONDS` | 900 | how long the account stays locked |
+
+A threshold below 2 is rejected as a security violation at startup, in the
+same spirit as the rejection of an unusable `LOGIN_RATE_LIMIT`: a threshold of
+1 would lock an account on its first wrong password, which is a
+denial-of-service weapon against every known username.
+
+The counters are cleared again by the next **successful** login of that
+account.
+
+**The lock is never announced.** A locked account answers the same `401` and
+the same body as a wrong password and as an unknown username, because only an
+account that exists can be locked: a distinct answer would tell an attacker
+which usernames exist. The audit trail names the lock (`LOGIN_ACCOUNT_LOCKED`),
+which is where the operator reads it.
+
+### 3.1.2 What the Login Endpoint Answers
+
+| Situation | HTTP | Body |
+| --- | --- | --- |
+| the credential is wrong, the name is unknown, the account is locked or the account is deactivated | `401` | `Incorrect username or password.` |
+| the throttle of this identity is spent | `429` | `Too many login attempts. Please try again later.` (with `Retry-After`) |
+| the identity store cannot be reached | `503` | `The identity service is temporarily unavailable. Please try again.` |
+
+A database outage is **never** reported as a wrong password. The operator can
+only fix one of the two faults, and a monitor that watches the status code
+would otherwise see a run of "wrong passwords" for every client of the
+deployment during an outage. The attempt that the platform never evaluated
+against the store is also never counted against the throttle, so an outage
+cannot leave the clients of the deployment locked out after the database
+recovers.
+
+The same distinction holds inside the platform: a row the platform cannot
+interpret — a role it does not know, a hash it cannot evaluate — is reported
+in the log and answered as a rejected credential, never as an availability
+error, because an availability error is only possible for an account that
+exists. A counter write that fails does not change the verdict either: the
+credentials really are wrong (or really are right), and the failure of the
+bookkeeping is named in the log and in the audit trail
+(`LOGIN_COUNTER_WRITE_FAILED`) rather than swallowed.
+
+### 3.1.3 Session Lifecycle and Logout
 
 A caller makes a session by POSTing to `/api/v1/auth/login`; the response
 carries the JWT the frontend stores in memory. Every page thereafter sends that
@@ -129,7 +191,7 @@ logout.
   session still ends and the HMI says that the token could not be revoked and
   stays valid until it expires.
 
-### 3.1.2 What a Trusted Proxy Has to Do
+### 3.1.4 What a Trusted Proxy Has to Do
 
 `TRUSTED_PROXIES` is **empty by default**: the request peer address is the
 identity, and the headers of the request carry no authority at all. A

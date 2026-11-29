@@ -698,7 +698,7 @@ unreachable) from *"the store holds rows"* (the run has been recorded).
 Logout revokes the caller's access token on the platform: every issued token
 carries a unique `jti`, the logout records it in the revocation store of the
 environment, and a revoked token is refused at every protected route — a copy
-taken before the logout included (§3.1.1 of
+taken before the logout included (§3.1.3 of
 `docs/11_DEPLOYMENT_AND_CYBERSECURITY.md`). Three limits are named here
 rather than left to be discovered:
 
@@ -727,7 +727,7 @@ throttles on is the request peer address, and the headers of the request carry
 no authority. A deployment that declares a proxy hands that proxy the power to
 name the identity of every request that arrives through it, and the platform
 protects that power only as far as the declaration and the header allow
-(§3.1.2 of `docs/11_DEPLOYMENT_AND_CYBERSECURITY.md`):
+(§3.1.4 of `docs/11_DEPLOYMENT_AND_CYBERSECURITY.md`):
 
 - **The platform walks the chain from the peer**, traversing a hop only while
   that hop is declared. A client that writes a `X-Forwarded-For` of its own
@@ -755,6 +755,63 @@ line it holds rather than to the combined chain puts the address it observed
 *before* a client-supplied value, and the platform would read that value as
 the client. The requirement is again a requirement on the proxy: it has to
 combine the lines it received and append its observation to the end.
+
+### 4.20 The Account Lockout Is Shared, and the Throttle Is Not
+
+Two mechanisms guard the login path, and they do not share their state:
+
+- the **rate limiter** lives in the memory of one process. A deployment of
+  several backend instances shares no throttle state, so an attacker that
+  spreads its attempts over the instances gets a fresh budget on each of
+  them. The limiter is also one budget per *client identity*, so an attacker
+  that rotates its client identity gets a fresh budget on every rotation.
+- the **account lockout** lives in the `users` table. Every instance of the
+  deployment reads and writes the same counter, and it is the only mechanism
+  that survives both the rotation of the client identity and the addition of
+  another instance.
+
+The counter is written by one atomic statement, so concurrent failures cannot
+lose an increment, and it is reset by the next successful login of that
+account. Four limits are named here:
+
+- **The lockout is a denial-of-service vector against a known account.** Five
+  wrong guesses lock a legitimate account for fifteen minutes. The threshold
+  is configurable and cannot be set below two (a threshold of one would lock
+  every account that is ever mistyped), and the duration is configurable for
+  the same reason. The platform cannot distinguish an attacker from a user
+  who forgot a password, and it deliberately does not try to.
+- **The lock is evaluated from the row read at the start of the login.** A
+  request that is already in flight when a concurrent request locks the
+  account is not seen by the first one, so one token can still be issued in
+  that narrow window. The next login is refused.
+- **The two gates answer in a fixed order.** The per-client throttle is
+  checked first, so a client that has tripped the account lockout sees `429`
+  until the throttle window passes and only then sees the account lock as a
+  `401`. The audit trail names both (`LOGIN_RATE_LIMITED` and
+  `LOGIN_ACCOUNT_LOCKED`).
+- **The lock is never announced to the client.** A locked account answers the
+  same `401` and the same body as a wrong password and as an unknown
+  username, because only an account that exists can be locked: a distinct
+  answer would tell an attacker which usernames exist. The operator reads the
+  lock in the audit trail.
+
+### 4.21 The Readiness Probe Reads the Revision, It Does Not Apply It
+
+`/health/readiness` compares the revision the database records with the head
+of the migration scripts, because the table list cannot see a migration that
+adds a **column** rather than a table: such a database holds every table the
+models declare and is still behind the release. Two limits follow:
+
+- **The comparison is with the head of the script directory, not with the
+  revision the deployment was built against.** A database that was stamped by
+  hand to a revision that does not exist in the chain is reported as a
+  mismatch, and a release that ships a migration but forgets to update the
+  expectation fails the suite rather than passing silently.
+- **The probe never writes.** It does not stamp a revision and it does not run
+  a migration: applying the schema stays an explicit operator action, exactly
+  as it is for the `migrate` service of the deployment. A database that is
+  behind the release therefore stays behind it until the operator runs the
+  migration; the probe reports the distance, it does not close it.
 
 ---
 

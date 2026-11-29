@@ -71,16 +71,42 @@ docker compose up -d migrate
 ```
 
 The deployment of the readiness probe at `/health/readiness` answers one of
-three reasons:
+five reasons:
 
 - `unconfigured` — the application resolved no database URL.
 - `unreachable` — the database answers the URL but not the connection.
 - `schema_missing` — the database is reachable and has a schema that the
   migrations of the release have not applied, so the probe names the tables
   that are missing.
+- `revision_unknown` — every table exists, but the database records no
+  migration revision at all.
+- `revision_mismatch` — every table exists, but the revision the database
+  records is not the revision the release expects.
 
 A readiness answer of `schema_missing` tells the operator to run the migration
 and nothing else.
+
+The last two reasons exist because the table list cannot see a migration that
+adds a **column** rather than a table: such a database holds every table the
+models declare and is still behind the release. The probe therefore compares
+the revision the database records with the head of the migration scripts and
+names both, so that the operator sees how far behind the database is and not
+only that something is missing:
+
+```json
+{
+  "status": "not_ready",
+  "database": "revision_mismatch",
+  "reason": "DATABASE_MIGRATION_MISMATCH",
+  "current_revision": "002_user_accounts",
+  "expected_revision": "003_revoked_tokens"
+}
+```
+
+The expected revision is read from the migration scripts on disk — a file read
+with no database connection and no migration run. The probe **never** writes a
+revision and never runs a migration: applying the schema stays an explicit
+operator action, exactly as it is for the `migrate` service.
 
 ---
 

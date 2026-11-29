@@ -114,11 +114,19 @@ def _validate_server_binding() -> None:
 
 def _validate_login_limits() -> None:
     """Reject unreasonable authentication rate-limit settings."""
-    if settings.LOGIN_RATE_LIMIT > 0 and settings.LOGIN_LOCKOUT_SECONDS > 0:
+    if (
+        settings.LOGIN_RATE_LIMIT > 0
+        and settings.LOGIN_LOCKOUT_SECONDS > 0
+        and settings.LOGIN_ACCOUNT_LOCKOUT_THRESHOLD >= 2
+        and settings.LOGIN_ACCOUNT_LOCKOUT_SECONDS > 0
+    ):
         return
     msg = (
         "SECURITY VIOLATION: LOGIN_RATE_LIMIT and LOGIN_LOCKOUT_SECONDS must "
-        "both be positive; an invalid rate limit disables login throttling."
+        "both be positive; an invalid rate limit disables login throttling. "
+        "LOGIN_ACCOUNT_LOCKOUT_THRESHOLD must be at least 2 and "
+        "LOGIN_ACCOUNT_LOCKOUT_SECONDS must be positive; a threshold of 1 "
+        "locks an account on its first wrong password."
     )
     logger.critical(msg)
     raise RuntimeError(msg)

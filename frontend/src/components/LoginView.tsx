@@ -8,7 +8,13 @@
 
 import React, { useState } from 'react';
 
-import { fetchUserDetails, login, logout, platformSession } from '../services/api';
+import {
+  LoginFailureReason,
+  fetchUserDetails,
+  login,
+  logout,
+  platformSession,
+} from '../services/api';
 
 interface LoginViewProps {
   /** Called once the platform session holds the authenticated user snapshot. */
@@ -18,6 +24,22 @@ interface LoginViewProps {
   /** Optional extra content rendered inside the login panel. */
   children?: React.ReactNode;
 }
+
+/**
+ * The message of every failed login.
+ *
+ * The three failures the backend distinguishes are three different faults,
+ * and the operator can only act on one of them: a wrong password is fixed by
+ * the operator, a throttle by waiting, and an unreachable identity store by
+ * the platform. A single sentence that names all three would leave the
+ * operator guessing which one it is.
+ */
+const FAILURE_MESSAGES: Record<LoginFailureReason, string> = {
+  INVALID_CREDENTIALS: 'Login failed: incorrect username or password.',
+  RATE_LIMITED: 'Login failed: too many attempts. Please wait before trying again.',
+  UNAVAILABLE: 'Login failed: the identity service is unavailable. Please try again later.',
+  UNKNOWN: 'Login failed: the platform could not be reached.',
+};
 
 export const LoginView: React.FC<LoginViewProps> = (props) => {
   const { onLoginSuccess, notice, children } = props;
@@ -33,21 +55,21 @@ export const LoginView: React.FC<LoginViewProps> = (props) => {
     setError(null);
     setLoading(true);
 
-    const tokenResponse = await login({ username, password });
-    if (!tokenResponse) {
-      setError('Login failed: invalid credentials, or the backend is unavailable.');
+    const outcome = await login({ username, password });
+    if (!outcome.ok) {
+      setError(FAILURE_MESSAGES[outcome.reason]);
       setLoading(false);
       return;
     }
 
-    const user = await fetchUserDetails(tokenResponse.access_token);
+    const user = await fetchUserDetails(outcome.token.access_token);
     if (!user) {
       setError('Login failed: could not verify the session details.');
       setLoading(false);
       return;
     }
 
-    platformSession.setAuthenticated(user, tokenResponse.access_token);
+    platformSession.setAuthenticated(user, outcome.token.access_token);
     onLoginSuccess();
   };
 

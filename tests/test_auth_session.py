@@ -41,6 +41,16 @@ class _StubRow:
         self.locked_until = None
 
 
+class _StubMappings:
+    """The mapping view of a result, as the repository reads a RETURNING clause."""
+
+    def __init__(self, records) -> None:
+        self._records = records
+
+    def first(self) -> object:
+        return self._records[0] if self._records else None
+
+
 class _StubResult:
     """The subset of a SQLAlchemy result the user repository reads."""
 
@@ -50,14 +60,24 @@ class _StubResult:
     def scalar_one_or_none(self) -> object:
         return self._records[0] if self._records else None
 
+    def mappings(self) -> _StubMappings:
+        return _StubMappings(self._records)
+
 
 class _StubSession:
-    """A session that answers every query with the same rows."""
+    """A session that answers the account lookup with the same rows.
+
+    A statement that writes (``UPDATE … RETURNING``) is answered with no
+    row: the counter of the account is not what this stub stands for, and a
+    row it never held would be a false reading of the account.
+    """
 
     def __init__(self, records=None) -> None:
         self._records = records or []
 
-    async def execute(self, _statement) -> _StubResult:
+    async def execute(self, statement) -> _StubResult:
+        if str(statement).strip().upper().startswith("UPDATE"):
+            return _StubResult([])
         return _StubResult(self._records)
 
     async def commit(self) -> None:
@@ -73,10 +93,19 @@ class _StubSessionFactory:
     The login endpoint calls it like `async with AsyncSessionLocal() as session:`,
     so it must support that protocol while yielding a session that is not shut
     down by the caller.
+
+    A single row and a list of rows are both accepted: the repository reads
+    one row, and handing it the row itself would otherwise read as "no such
+    account" and hide the difference between the two.
     """
 
     def __init__(self, rows=None) -> None:
-        self._rows = rows or []
+        if rows is None:
+            self._rows = []
+        elif isinstance(rows, list):
+            self._rows = rows
+        else:
+            self._rows = [rows]
 
     def __call__(self) -> "Any":
         return self
@@ -231,7 +260,7 @@ async def test_a_deactivated_account_cannot_log_in_again(
         mock.patch.object(
             auth_module,
             "AsyncSessionLocal",
-            _StubSessionFactory(_StubRow()),
+            _StubSessionFactory([_StubRow()]),
         ),
     ):
         assert _login(client, "observer", dev_test_password) == status.HTTP_401_UNAUTHORIZED

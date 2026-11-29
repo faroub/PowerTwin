@@ -15,6 +15,11 @@ The service implements a single canonical login endpoint flow:
        exhaust the throttle of every user and no single user can exhaust the
        throttle of every client.
     6. Issue a JWT binding the resolved role to the session.
+    7. Lock an account after a run of failed attempts, and clear its
+       counters again on the next success.
+    8. Report an unreachable identity store as an **availability** error,
+       never as a rejected credential: an operator must be able to tell a
+       database outage from a mistyped password.
 
 No other code path may issue or verify session tokens; the service is the
 single authority.
@@ -30,7 +35,7 @@ from backend.app.core.auth_development import dev_user_accounts
 from backend.app.core.config import settings
 from backend.app.core.limits import AuthenticationRateLimiter
 from backend.app.core.rbac import Permission, UserRole, create_access_token, create_user_session
-from backend.app.core.users import UserAccount, UserRepository
+from backend.app.core.users import UserAccount, UserRepository, UserStoreUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +46,8 @@ SUCCESS_EVENT = "LOGIN_SUCCESS"
 FAILURE_EVENT = "LOGIN_FAILURE"
 RATE_LIMIT_EVENT = "LOGIN_RATE_LIMITED"
 ACCOUNT_LOCK_EVENT = "LOGIN_ACCOUNT_LOCKED"
+STORE_UNAVAILABLE_EVENT = "LOGIN_STORE_UNAVAILABLE"
+COUNTER_WRITE_FAILED_EVENT = "LOGIN_COUNTER_WRITE_FAILED"
 CREATE_USER_EVENT = "CREATE_USER"
 
 
@@ -131,6 +138,12 @@ class AuthenticationService:
         no single user exhausts the throttle of every client. An attempt
         against an unknown username is counted the same way as one against a
         known one, without revealing which of the two was missing.
+
+        A store that cannot be reached is reported as an **availability**
+        error, never as a rejected credential: an operator must be able to
+        tell a database outage from a mistyped password. The throttle is not
+        advanced for such an attempt, because the platform never evaluated
+        the credentials against the identity store.
         """
         username = username.lower().strip()
         if not username or not plain_password:
@@ -148,10 +161,7 @@ class AuthenticationService:
         try:
             candidate: UserAccount | None = None
             if session is not None:
-                user = await UserRepository(session).get_by_username(username)
-                candidate = user if user is not None else None
-                if candidate is not None:
-                    candidate = UserAccount(**candidate.model_dump())
+                candidate = await self._resolve_candidate(session, username)
 
             if candidate is None and settings.ENVIRONMENT != "production":
                 # Development accounts only ever substitute for a missing row
@@ -174,15 +184,15 @@ class AuthenticationService:
                     success=False, status=AuthenticationResult.STATUS_ACCOUNT_LOCKED
                 )
 
-            if not candidate.hashed_password or not self.password_ok(
-                plain_password, candidate.hashed_password
-            ):
+            if not self._password_matches(plain_password, candidate, username):
                 audit_log.record_failure(FAILURE_EVENT, username, LOGIN_TOPIC)
                 self.rate_limiter.record_attempt(topic)
+                if session is not None:
+                    await self._record_failed_attempt(session, username)
                 raise AuthenticationError("Invalid credentials")
 
             if session is not None:
-                await UserRepository(session).record_successful_login(username)
+                await self._reset_attempts(session, username)
 
             token = create_access_token(username, candidate.role)
             audit_log.record(SUCCESS_EVENT, username, LOGIN_TOPIC)
@@ -199,11 +209,97 @@ class AuthenticationService:
             return AuthenticationResult(
                 success=False, status=AuthenticationResult.STATUS_INVALID_CREDENTIALS
             )
+        except UserStoreUnavailableError as err:
+            # The identity store could not be read. The attempt was never
+            # evaluated against an account, so it is not a credential guess:
+            # the throttle is deliberately not advanced, and the operator is
+            # told that the platform is unavailable rather than that the
+            # credentials are wrong.
+            logger.error("The identity store could not be read for '%s': %s", username, err)
+            audit_log.record_failure(STORE_UNAVAILABLE_EVENT, username, LOGIN_TOPIC)
+            return AuthenticationResult(
+                success=False, status=AuthenticationResult.STATUS_UNAVAILABLE
+            )
         except Exception as err:
             logger.error("Unexpected login failure for '%s': %s", username, err)
             self.rate_limiter.record_attempt(topic)
             return AuthenticationResult(
                 success=False, status=AuthenticationResult.STATUS_UNAVAILABLE
+            )
+
+    async def _resolve_candidate(self, session: Any, username: str) -> UserAccount | None:
+        """Resolve the account of a login attempt against the identity store.
+
+        Returns None when no row carries the name. A row the platform cannot
+        interpret is read as "no such account" by the repository, so a
+        corrupted row never becomes a signal that the account exists.
+
+        Raises:
+            UserStoreUnavailableError: If the store could not be read.
+        """
+        user = await UserRepository(session).get_by_username(username)
+        if user is None:
+            return None
+        return UserAccount(**user.model_dump())
+
+    def _password_matches(self, plain_password: str, candidate: UserAccount, username: str) -> bool:
+        """Return whether the password matches the stored hash.
+
+        A hash the platform cannot evaluate is a **rejected credential**,
+        never an availability error. The evaluation only ever fails for an
+        account that exists, so a failure here must not turn into an answer
+        that reveals which usernames exist.
+        """
+        if not candidate.hashed_password:
+            return False
+        try:
+            return self.password_ok(plain_password, candidate.hashed_password)
+        except Exception as err:  # noqa: BLE001 - a broken hash is a rejected credential
+            logger.error("The stored credential of '%s' could not be evaluated: %s", username, err)
+            return False
+
+    async def _record_failed_attempt(self, session: Any, username: str) -> None:
+        """Record one failed attempt against the account, without changing the verdict.
+
+        The counter is only ever written for an account that **exists**, so
+        the failure of that write is caught here: letting it escape would
+        answer an availability error for a known account and a rejected
+        credential for an unknown one, which would reveal which usernames
+        exist.
+        """
+        try:
+            await UserRepository(session).record_failed_login(
+                username,
+                lockout_seconds=settings.LOGIN_ACCOUNT_LOCKOUT_SECONDS,
+                threshold=settings.LOGIN_ACCOUNT_LOCKOUT_THRESHOLD,
+            )
+        except UserStoreUnavailableError as err:
+            logger.error(
+                "The failed-attempt counter of '%s' could not be recorded: %s", username, err
+            )
+            audit_log.record_failure(
+                COUNTER_WRITE_FAILED_EVENT,
+                username,
+                LOGIN_TOPIC,
+                details={"stage": "failed_login"},
+            )
+
+    async def _reset_attempts(self, session: Any, username: str) -> None:
+        """Clear the attempt counters after a success, without changing the verdict.
+
+        The credentials were verified, so a failure of the bookkeeping write
+        cannot make them wrong: the token is still issued, and the failure is
+        named in the log and in the audit trail rather than swallowed.
+        """
+        try:
+            await UserRepository(session).record_successful_login(username)
+        except UserStoreUnavailableError as err:
+            logger.error("The attempt counters of '%s' could not be reset: %s", username, err)
+            audit_log.record_failure(
+                COUNTER_WRITE_FAILED_EVENT,
+                username,
+                LOGIN_TOPIC,
+                details={"stage": "successful_login"},
             )
 
     async def create_production_user(

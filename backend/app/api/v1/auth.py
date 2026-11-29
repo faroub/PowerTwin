@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from backend.app.core.audit import audit_log
 from backend.app.core.auth_development import validate_dev_environment
-from backend.app.core.authentication import AuthenticationService
+from backend.app.core.authentication import AuthenticationResult, AuthenticationService
 from backend.app.core.config import settings
 from backend.app.core.identity import resolve_client_id
 from backend.app.core.rbac import (
@@ -56,6 +56,43 @@ class LogoutResponse(BaseModel):
     message: str
 
 
+#: The body of a rejected credential and of a locked account. The two are
+#: identical on purpose: only an account that exists can be locked, so a
+#: distinct body would reveal which usernames exist.
+_INVALID_CREDENTIALS_DETAIL = "Incorrect username or password."
+
+
+def _login_failure(result_status: str) -> HTTPException:
+    """Build the HTTP answer of an unsuccessful login.
+
+    The mapping keeps the failures that are *about the client* apart from
+    the one that is *about the platform*:
+
+    * a rejected credential and a locked account answer ``401`` with the
+      same body, so that the answer never says which usernames exist;
+    * a throttle answers ``429``, because it is a rate statement and not a
+      credential verdict;
+    * an unreachable identity store answers ``503``, because a database
+      outage must never be reported as a wrong password.
+    """
+    if result_status == AuthenticationResult.STATUS_RATE_LIMITED:
+        return HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please try again later.",
+            headers={"Retry-After": str(settings.LOGIN_LOCKOUT_SECONDS)},
+        )
+    if result_status == AuthenticationResult.STATUS_UNAVAILABLE:
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The identity service is temporarily unavailable. Please try again.",
+        )
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=_INVALID_CREDENTIALS_DETAIL,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, request: Request) -> TokenResponse:
     """Authenticate user credentials and issue JWT session token.
@@ -69,6 +106,11 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
     identity of the request combined with the username it attempts. A
     client identity is the request peer address unless the peer is a trusted
     proxy, in which case the application trusts the address the proxy claims.
+
+    The answer distinguishes the failures that are about the credentials from
+    the one that is about the platform: a rejected credential and a locked
+    account both answer ``401`` with the same body, a throttle answers
+    ``429``, and an unreachable identity store answers ``503``.
     """
     username = payload.username.lower()
     client_id = resolve_client_id(request)
@@ -89,11 +131,7 @@ async def login(payload: LoginRequest, request: Request) -> TokenResponse:
         )
 
     if not result.success:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _login_failure(result.status)
 
     if result.token is None:
         raise HTTPException(

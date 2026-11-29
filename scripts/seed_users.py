@@ -30,7 +30,7 @@ from passlib.hash import pbkdf2_sha256
 
 from backend.app.core.config import settings
 from backend.app.core.rbac import UserRole
-from backend.app.core.users import UserRepository, get_root_administrator
+from backend.app.core.users import UserRepository, UserStoreUnavailableError, get_root_administrator
 from backend.app.historian.db import AsyncSessionLocal
 
 logger = logging.getLogger("powertwin.seed")
@@ -47,7 +47,14 @@ def check_existing_admin() -> None:
             logger.info("Account table exists: %s", exists)
             logger.info("Administrator account: %s", root.username if root is not None else None)
 
-    asyncio.run(_run())
+    try:
+        asyncio.run(_run())
+    except UserStoreUnavailableError as err:
+        # A store that cannot be read is not an empty store: reporting it as
+        # one would tell the operator that the identity table does not exist
+        # when the database is simply unreachable.
+        logger.error("The identity store could not be read: %s", err)
+        sys.exit(1)
 
 
 def seed_users(admin_username: str, admin_password: str) -> None:
@@ -89,7 +96,13 @@ def seed_users(admin_username: str, admin_password: str) -> None:
                 admin_username,
             )
 
-    asyncio.run(_run())
+    try:
+        asyncio.run(_run())
+    except UserStoreUnavailableError as err:
+        # The identity table could not be read. The script must not go on to
+        # seed accounts into a store it cannot verify.
+        logger.error("The identity store could not be read: %s", err)
+        sys.exit(1)
 
 
 def main() -> None:

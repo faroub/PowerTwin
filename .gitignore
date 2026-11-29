@@ -111,4 +111,5 @@ postgres_data/
 # IDE Artifacts & Overflow Data
 .artifacts/
 backend/app/historian/overflow/*.json
+backend/app/core/audit/
 release_artifacts/

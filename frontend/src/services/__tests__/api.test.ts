@@ -324,8 +324,12 @@ describe('Login', () => {
 
     const result = await login({ username: 'engineer', password: 'secret' });
 
-    expect(result?.access_token).toBe('test-access-token');
-    expect(result?.role).toBe('ENGINEER');
+    expect(result.ok).toBe(true);
+    if (!result.ok) {
+      throw new Error('the login was expected to succeed');
+    }
+    expect(result.token.access_token).toBe('test-access-token');
+    expect(result.token.role).toBe('ENGINEER');
   });
 
   it('forwards the credentials to the backend and keeps them out of the session', async () => {
@@ -341,22 +345,56 @@ describe('Login', () => {
     expect(platformSession.isAuthenticated).toBe(false);
   });
 
-  it('returns nothing when the credentials are rejected', async () => {
+  it('names the rejected credentials as the reason of a 401', async () => {
     installFetchMock({
       '/api/v1/auth/login': () => jsonResponse({ detail: 'invalid credentials' }, 401),
     });
 
-    expect(await login({ username: 'engineer', password: 'wrong' })).toBeNull();
+    const result = await login({ username: 'engineer', password: 'wrong' });
+
+    expect(result).toEqual({ ok: false, status: 401, reason: 'INVALID_CREDENTIALS' });
   });
 
-  it('returns nothing when the backend cannot be reached', async () => {
+  it('names the spent throttle as the reason of a 429', async () => {
+    installFetchMock({
+      '/api/v1/auth/login': () => jsonResponse({ detail: 'too many attempts' }, 429),
+    });
+
+    const result = await login({ username: 'engineer', password: 'wrong' });
+
+    expect(result).toEqual({ ok: false, status: 429, reason: 'RATE_LIMITED' });
+  });
+
+  it('names the unreachable identity store as the reason of a 503', async () => {
+    installFetchMock({
+      '/api/v1/auth/login': () => jsonResponse({ detail: 'unavailable' }, 503),
+    });
+
+    const result = await login({ username: 'engineer', password: 'secret' });
+
+    expect(result).toEqual({ ok: false, status: 503, reason: 'UNAVAILABLE' });
+  });
+
+  it('reports an unknown reason for an answer it does not know', async () => {
+    installFetchMock({
+      '/api/v1/auth/login': () => jsonResponse({ detail: 'something else' }, 500),
+    });
+
+    const result = await login({ username: 'engineer', password: 'secret' });
+
+    expect(result).toEqual({ ok: false, status: 500, reason: 'UNKNOWN' });
+  });
+
+  it('reports an unknown reason when the backend cannot be reached', async () => {
     installFetchMock({
       '/api/v1/auth/login': () => {
         throw new Error('the connection was refused');
       },
     });
 
-    expect(await login({ username: 'engineer', password: 'secret' })).toBeNull();
+    const result = await login({ username: 'engineer', password: 'secret' });
+
+    expect(result).toEqual({ ok: false, status: 0, reason: 'UNKNOWN' });
   });
 });
 

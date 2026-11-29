@@ -10,8 +10,8 @@ import { installFetchMock, jsonResponse } from '../../test/fetchMock';
 
 function renderLoginView(onLoginSuccess = vi.fn()) {
   const user = userEvent.setup();
-  render(<LoginView onLoginSuccess={onLoginSuccess} />);
-  return { user, onLoginSuccess };
+  const { unmount } = render(<LoginView onLoginSuccess={onLoginSuccess} />);
+  return { user, onLoginSuccess, unmount };
 }
 
 const USERNAME_FIELD = 'Username (observer, engineer, admin)';
@@ -65,10 +65,66 @@ describe('Login View', () => {
     await user.click(screen.getByRole('button', { name: 'Consent & Login' }));
 
     await waitFor(() =>
-      expect(screen.getByText(/invalid credentials, or the backend is unavailable/i)).toBeInTheDocument(),
+      expect(screen.getByText(/incorrect username or password/i)).toBeInTheDocument(),
     );
     expect(onLoginSuccess).not.toHaveBeenCalled();
     expect(platformSession.isAuthenticated).toBe(false);
+  });
+
+  it('reports a spent throttle as its own failure', async () => {
+    installFetchMock({
+      '/api/v1/auth/login': () => jsonResponse({ detail: 'too many attempts' }, 429),
+    });
+    const { user, onLoginSuccess } = renderLoginView();
+
+    await user.type(screen.getByPlaceholderText(USERNAME_FIELD), 'engineer');
+    await user.type(screen.getByPlaceholderText('Password'), 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Consent & Login' }));
+
+    await waitFor(() => expect(screen.getByText(/too many attempts/i)).toBeInTheDocument());
+    expect(onLoginSuccess).not.toHaveBeenCalled();
+    expect(platformSession.isAuthenticated).toBe(false);
+  });
+
+  it('reports an unavailable identity store as its own failure', async () => {
+    installFetchMock({
+      '/api/v1/auth/login': () => jsonResponse({ detail: 'unavailable' }, 503),
+    });
+    const { user, onLoginSuccess } = renderLoginView();
+
+    await user.type(screen.getByPlaceholderText(USERNAME_FIELD), 'engineer');
+    await user.type(screen.getByPlaceholderText('Password'), 'secret');
+    await user.click(screen.getByRole('button', { name: 'Consent & Login' }));
+
+    await waitFor(() => expect(screen.getByText(/identity service is unavailable/i)).toBeInTheDocument());
+    expect(onLoginSuccess).not.toHaveBeenCalled();
+    expect(platformSession.isAuthenticated).toBe(false);
+  });
+
+  it('tells the three failures apart from one another', async () => {
+    const messages = new Set<string>();
+    for (const [status, body] of [
+      [401, { detail: 'incorrect username or password' }],
+      [429, { detail: 'too many attempts' }],
+      [503, { detail: 'unavailable' }],
+    ] as [number, Record<string, string>][]) {
+      installFetchMock({
+        '/api/v1/auth/login': () => jsonResponse(body, status),
+      });
+      const { user, unmount } = renderLoginView();
+
+      await user.type(screen.getByPlaceholderText(USERNAME_FIELD), 'engineer');
+      await user.type(screen.getByPlaceholderText('Password'), 'secret');
+      await user.click(screen.getByRole('button', { name: 'Consent & Login' }));
+
+      await waitFor(() => expect(screen.getByText(/login failed/i)).toBeInTheDocument());
+      messages.add(screen.getByText(/login failed/i).textContent ?? '');
+      unmount();
+    }
+
+    // Each failure is a different fault, so each one is reported in its own
+    // words: a single sentence would leave the operator guessing.
+    expect(messages.size).toBe(3);
   });
 
   it('reports a failure when the session cannot be verified', async () => {

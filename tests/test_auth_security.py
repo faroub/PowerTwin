@@ -12,15 +12,18 @@ These tests cover:
       lockout expiry.
 """
 
+import contextlib
 import datetime
 import logging
 import os
+from typing import Any
 from unittest import mock
 
 import jwt
 import pytest
 from fastapi.testclient import TestClient
 from passlib.hash import pbkdf2_sha256
+from sqlalchemy.exc import OperationalError
 
 from backend.app.core import auth_development, authentication
 from backend.app.core.audit import audit_log
@@ -475,6 +478,10 @@ async def test_login_endpoint_wires_client_identity(
     it forwards `X-Forwarded-For`, and the endpoint's own limiter table carries
     the resulting topic while a different client keeps the throttle from the
     caller's view.
+
+    The throttle answers `429` once the budget is spent, and the budget of two
+    attempts is spent by the third: the first two attempts are rejected
+    credentials, the third is a throttle and not a credential verdict.
     """
     monkeypatch.setattr(settings, "ENVIRONMENT", "testing")
     monkeypatch.setattr(settings, "LOGIN_RATE_LIMIT", 2)
@@ -488,13 +495,19 @@ async def test_login_endpoint_wires_client_identity(
     try:
         endpoint_service.rate_limiter.reset_all()
 
-        for _ in range(3):
+        for _ in range(2):
             response = client.post(
                 "/api/v1/auth/login",
                 json={"username": "observer", "password": "wrong_password"},
                 headers={"X-Forwarded-For": "8.8.8.8", "X-Real-IP": "9.9.9.9"},
             )
             assert response.status_code == 401
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"username": "observer", "password": "wrong_password"},
+            headers={"X-Forwarded-For": "8.8.8.8", "X-Real-IP": "9.9.9.9"},
+        )
+        assert response.status_code == 429
 
         # A request from an undeclared peer ignores the forwarded headers.
         assert (
@@ -505,12 +518,17 @@ async def test_login_endpoint_wires_client_identity(
         )
 
         # A different account from the same peer carries its own throttle.
-        for _ in range(3):
+        for _ in range(2):
             response = client.post(
                 "/api/v1/auth/login",
                 json={"username": "engineer", "password": "wrong_password"},
             )
             assert response.status_code == 401
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"username": "engineer", "password": "wrong_password"},
+        )
+        assert response.status_code == 429
         assert (
             endpoint_service.rate_limiter.is_blocked(
                 endpoint_service.rate_limiter.topic("engineer", "testclient")
@@ -567,3 +585,372 @@ async def test_unknown_user_does_not_lock_the_endpoints(monkeypatch: pytest.Monk
         )
         == 0
     )
+
+
+# The identity store as an availability problem ----------------------------------------------
+#
+# A store that cannot be reached is not an account that does not exist. The
+# tests below drive the login path with a session that fails the way a
+# PostgreSQL outage fails, and with rows the platform cannot interpret, and
+# they check that neither ever turns into a signal about which usernames
+# exist.
+
+
+class _FailingSession:
+    """A session whose every statement fails the way a database outage does."""
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        raise self._error
+
+    async def commit(self) -> None:
+        raise self._error
+
+    async def rollback(self) -> None:
+        return None
+
+
+class _SessionContext:
+    """The async context manager the login route opens its session through."""
+
+    def __init__(self, session: Any) -> None:
+        self._session = session
+
+    async def __aenter__(self) -> Any:
+        return self._session
+
+    async def __aexit__(self, *args: Any) -> bool:
+        return False
+
+
+class _StubAccountRow:
+    """The row of an account, as the ORM model hands it to the repository."""
+
+    def __init__(
+        self,
+        username: str = "observer",
+        hashed_password: str = "",
+        role: str = "OBSERVER",
+        is_active: bool = True,
+        failed_login_attempts: int = 0,
+        locked_until: datetime.datetime | None = None,
+    ) -> None:
+        self.id = 1
+        self.username = username
+        self.hashed_password = hashed_password
+        self.role = role
+        self.is_active = is_active
+        self.created_at = datetime.datetime.now(datetime.UTC)
+        self.last_login_at = None
+        self.failed_login_attempts = failed_login_attempts
+        self.locked_until = locked_until
+
+
+class _StubMappings:
+    """The mapping view of a result, as the repository reads it."""
+
+    def __init__(self, row: Any) -> None:
+        self._row = row
+
+    def first(self) -> Any:
+        return self._row
+
+
+class _StubResult:
+    """The result of a stubbed statement."""
+
+    def __init__(self, row: Any) -> None:
+        self._row = row
+
+    def scalar_one_or_none(self) -> Any:
+        return self._row
+
+    def mappings(self) -> _StubMappings:
+        return _StubMappings(self._row)
+
+
+class _StubAccountSession:
+    """A session that answers the account lookup with one fixed row.
+
+    The counter statements are answered with no row, which is what an
+    ``UPDATE … RETURNING`` reports when it matched nothing. A
+    ``counter_error`` makes them fail instead, the way a write against a
+    store that just went away fails.
+    """
+
+    def __init__(self, row: Any, *, counter_error: Exception | None = None) -> None:
+        self._row = row
+        self._counter_error = counter_error
+        self.statements: list[str] = []
+
+    async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        query = str(statement)
+        self.statements.append(query)
+        if query.strip().upper().startswith("UPDATE"):
+            if self._counter_error is not None:
+                raise self._counter_error
+            return _StubResult(None)
+        return _StubResult(self._row)
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _outage() -> OperationalError:
+    """Return the error a PostgreSQL outage raises on the client side."""
+    return OperationalError("SELECT 1", {}, Exception("the database system is down"))
+
+
+@contextlib.contextmanager
+def _isolated_endpoint_limiter(max_attempts: int = 5, lockout_seconds: int = 60):
+    """Install a fresh rate limiter on the endpoint service for one test.
+
+    The endpoint service is a module-level singleton, so its limiter is
+    shared by every test of the module. A test that exercises the throttle
+    needs a table of its own, or it would measure the attempts of the tests
+    that ran before it.
+    """
+    from backend.app.api.v1 import auth as auth_api
+
+    service = auth_api._auth_service
+    original = service.rate_limiter
+    service.rate_limiter = AuthenticationRateLimiter(
+        max_attempts=max_attempts, lockout_seconds=lockout_seconds
+    )
+    try:
+        yield service
+    finally:
+        service.rate_limiter = original
+        original.reset_all()
+
+
+def _patch_endpoint_session(session: Any) -> mock.patch:
+    """Return a patch that hands the login route the given session."""
+    from backend.app.api.v1 import auth as auth_api
+
+    return mock.patch.object(
+        auth_api, "AsyncSessionLocal", mock.MagicMock(return_value=_SessionContext(session))
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_store_failure_is_an_availability_error_and_not_a_wrong_password() -> None:
+    """A database that cannot be read must never be reported as a wrong password.
+
+    A PostgreSQL outage and a mistyped password are different faults, and an
+    operator can only fix one of them. Reporting the outage as a rejected
+    credential sends the operator to the wrong place — and a monitor that
+    watches the status code would see a run of "wrong passwords" for every
+    client of the deployment.
+    """
+    service = AuthenticationService()
+    session = _FailingSession(_outage())
+
+    result = await service.login("observer", "wrong_password", session=session)
+
+    assert result.success is False
+    assert result.status == AuthenticationResult.STATUS_UNAVAILABLE
+    assert result.status != AuthenticationResult.STATUS_INVALID_CREDENTIALS
+
+
+@pytest.mark.asyncio
+async def test_a_store_failure_does_not_spend_the_throttle_budget() -> None:
+    """An attempt the platform never evaluated is not a credential guess.
+
+    The attempt was never checked against an account, so counting it would
+    turn an outage into a lockout: every client of the deployment would be
+    throttled after five attempts, and would stay throttled after the
+    database recovers.
+    """
+    service = AuthenticationService(AuthenticationRateLimiter(max_attempts=2, lockout_seconds=60))
+    topic = service.rate_limiter.topic("observer", None)
+    session = _FailingSession(_outage())
+
+    for _ in range(5):
+        result = await service.login("observer", "wrong_password", session=session)
+        assert result.status == AuthenticationResult.STATUS_UNAVAILABLE
+
+    assert service.rate_limiter.remaining_attempts(topic) == 2
+    assert service.rate_limiter.is_blocked(topic) is False
+
+
+@pytest.mark.asyncio
+async def test_a_store_failure_is_recorded_in_the_audit_trail() -> None:
+    """The outage is named in the audit trail, not only in the log."""
+    service = AuthenticationService()
+    session = _FailingSession(_outage())
+
+    with mock.patch.object(authentication.audit_log, "record_failure") as record_failure:
+        await service.login("observer", "wrong_password", session=session)
+
+    actions = [call.args[0] for call in record_failure.call_args_list]
+    assert "LOGIN_STORE_UNAVAILABLE" in actions
+
+
+def test_the_endpoint_answers_503_for_a_store_failure(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    """The HTTP answer of an outage is 503, so that a monitor can tell it apart."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    session = _FailingSession(_outage())
+
+    with _isolated_endpoint_limiter(), _patch_endpoint_session(session):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"username": "observer", "password": "wrong_password"},
+        )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"].lower()
+    assert "unavailable" in detail
+    # The body of an outage must not name the credential either: the two
+    # faults have to stay distinguishable for the operator and identical for
+    # the attacker.
+    assert "password" not in detail
+
+
+def test_the_endpoint_answers_429_for_a_throttle(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    """A spent budget answers 429, which is a rate statement and not a verdict."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", "testing")
+
+    with _isolated_endpoint_limiter(max_attempts=1, lockout_seconds=60):
+        first = client.post(
+            "/api/v1/auth/login",
+            json={"username": "observer", "password": "wrong_password"},
+        )
+        second = client.post(
+            "/api/v1/auth/login",
+            json={"username": "observer", "password": "wrong_password"},
+        )
+
+    assert first.status_code == 401
+    assert second.status_code == 429
+    assert "Retry-After" in second.headers
+
+
+def test_the_endpoint_answers_the_same_body_for_every_rejected_credential(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    """The body of a rejected login must not distinguish the failures.
+
+    Only an account that exists can be locked and only an account that
+    exists can hold a broken hash, so a distinct body for either of them
+    would tell an attacker which usernames exist.
+    """
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    password_hash = pbkdf2_sha256.hash("a_password_that_is_never_guessed")
+
+    unknown_session = _StubAccountSession(None)
+    wrong_session = _StubAccountSession(
+        _StubAccountRow(username="observer", hashed_password=password_hash)
+    )
+    locked_session = _StubAccountSession(
+        _StubAccountRow(
+            username="observer",
+            hashed_password=password_hash,
+            locked_until=datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=60),
+        )
+    )
+    broken_hash_session = _StubAccountSession(
+        _StubAccountRow(username="observer", hashed_password="not-a-valid-hash")
+    )
+
+    bodies: list[dict[str, Any]] = []
+    statuses: list[int] = []
+    for session in (unknown_session, wrong_session, locked_session, broken_hash_session):
+        with _isolated_endpoint_limiter(), _patch_endpoint_session(session):
+            response = client.post(
+                "/api/v1/auth/login",
+                json={"username": "observer", "password": "wrong_password"},
+            )
+        statuses.append(response.status_code)
+        bodies.append(response.json())
+
+    assert statuses == [401, 401, 401, 401]
+    assert bodies[0] == bodies[1] == bodies[2] == bodies[3]
+    assert bodies[0]["detail"] == "Incorrect username or password."
+
+
+def test_the_endpoint_answers_401_for_a_row_the_platform_cannot_interpret(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    """A corrupted row must not become a signal that the account exists.
+
+    The row carries a role the platform does not know. The corruption is
+    reported in the log, and the answer is the same 401 an unknown name
+    gets — never the 503 of an unreachable store, which would only be
+    possible for an account that exists.
+    """
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    corrupt = _StubAccountRow(
+        username="observer",
+        hashed_password="whatever",
+        role="ROLE_THE_PLATFORM_DOES_NOT_KNOW",
+    )
+
+    with _isolated_endpoint_limiter(), _patch_endpoint_session(_StubAccountSession(corrupt)):
+        response = client.post(
+            "/api/v1/auth/login",
+            json={"username": "observer", "password": "wrong_password"},
+        )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Incorrect username or password."
+
+
+@pytest.mark.asyncio
+async def test_a_failed_counter_write_is_reported_and_does_not_change_the_verdict() -> None:
+    """A bookkeeping failure must not change the answer, and must not vanish.
+
+    The credentials really are wrong, so the verdict stays 401. The failure
+    of the counter write is named in the audit trail: a silent failure
+    would leave the account unprotected while the platform believes it is
+    counting.
+    """
+    service = AuthenticationService()
+    password_hash = pbkdf2_sha256.hash("the_right_password")
+    session = _StubAccountSession(
+        _StubAccountRow(username="observer", hashed_password=password_hash),
+        counter_error=_outage(),
+    )
+
+    with mock.patch.object(authentication.audit_log, "record_failure") as record_failure:
+        result = await service.login("observer", "wrong_password", session=session)
+
+    assert result.success is False
+    assert result.status == AuthenticationResult.STATUS_INVALID_CREDENTIALS
+    actions = [call.args[0] for call in record_failure.call_args_list]
+    assert "LOGIN_COUNTER_WRITE_FAILED" in actions
+
+
+@pytest.mark.asyncio
+async def test_a_failed_counter_reset_still_issues_the_token() -> None:
+    """A success whose bookkeeping failed is still a success.
+
+    The credentials were verified, so a failure of the counter reset cannot
+    make them wrong. Refusing the login would take the platform's own
+    control surface offline with its bookkeeping.
+    """
+    service = AuthenticationService()
+    password = "the_right_password"
+    password_hash = pbkdf2_sha256.hash(password)
+    session = _StubAccountSession(
+        _StubAccountRow(username="observer", hashed_password=password_hash),
+        counter_error=_outage(),
+    )
+
+    with mock.patch.object(authentication.audit_log, "record_failure") as record_failure:
+        result = await service.login("observer", password, session=session)
+
+    assert result.success is True
+    assert result.status == AuthenticationResult.STATUS_SUCCESS
+    assert result.token is not None
+    actions = [call.args[0] for call in record_failure.call_args_list]
+    assert "LOGIN_COUNTER_WRITE_FAILED" in actions
