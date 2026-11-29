@@ -257,6 +257,33 @@ export interface TokenResponse {
 }
 
 /**
+ * Why a login attempt did not open a session.
+ *
+ * The backend answers a rejected credential with `401`, a spent throttle with
+ * `429` and an unreachable identity store with `503`. The three are different
+ * faults, and the operator can only act on one of them: a wrong password is
+ * fixed by the operator, a throttle by waiting, and an outage by the platform.
+ * `UNKNOWN` covers a transport failure, where the request never reached the
+ * backend at all.
+ */
+export type LoginFailureReason =
+  | 'INVALID_CREDENTIALS'
+  | 'RATE_LIMITED'
+  | 'UNAVAILABLE'
+  | 'UNKNOWN';
+
+/**
+ * The outcome of a login attempt.
+ *
+ * The failure carries its reason rather than a bare `null`, so that the HMI
+ * can tell the operator what happened instead of collapsing every failure
+ * into one sentence that names every possibility at once.
+ */
+export type LoginOutcome =
+  | { ok: true; token: TokenResponse }
+  | { ok: false; status: number; reason: LoginFailureReason };
+
+/**
  * In-memory platform session holder.
  *
  * The token is deliberately NOT persisted in localStorage/sessionStorage or cookies:
@@ -579,7 +606,16 @@ export async function dispatchSimulationControl(  action: string,
   }
 }
 
-export async function login(payload: LoginRequest): Promise<TokenResponse | null> {
+/**
+ * Log in against the backend and report what the attempt achieved.
+ *
+ * The status of the answer decides the reason: a `401` is a rejected
+ * credential (which the backend answers identically for an unknown name, a
+ * wrong password and a locked account), a `429` is a spent throttle, and a
+ * `503` is an identity store the platform cannot reach. A request that never
+ * got an answer at all is `UNKNOWN`.
+ */
+export async function login(payload: LoginRequest): Promise<LoginOutcome> {
   try {
     const res = await fetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
@@ -588,11 +624,21 @@ export async function login(payload: LoginRequest): Promise<TokenResponse | null
     });
     if (res.ok) {
       const data: TokenResponse = await res.json();
-      return data;
+      return { ok: true, token: data };
     }
-    return null;
+    const reason: LoginFailureReason =
+      res.status === 401
+        ? 'INVALID_CREDENTIALS'
+        : res.status === 429
+          ? 'RATE_LIMITED'
+          : res.status === 503
+            ? 'UNAVAILABLE'
+            : 'UNKNOWN';
+    return { ok: false, status: res.status, reason };
   } catch {
-    return null;
+    // The request never reached the backend, so the platform never judged
+    // the credential at all.
+    return { ok: false, status: 0, reason: 'UNKNOWN' };
   }
 }
 
