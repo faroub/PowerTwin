@@ -456,6 +456,27 @@ The reporting script never fails the build. The gate is the pytest exit
 status; a reporting step that failed would mask the failure it exists to
 explain.
 
+The same JUnit report is uploaded as an artifact, so that the report of a
+failed run can be retrieved in full:
+
+```yaml
+- name: Upload the JUnit Test Report
+  if: always()
+  uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+  with:
+    name: backend-junit-report
+    path: junit.xml
+    if-no-files-found: warn
+    retention-days: 7
+```
+
+The upload runs with `if: always()`, because the run that needs a report is
+the one that failed. It carries the test report and nothing else: no secret
+and no environment file is uploaded, and the artifact name of the
+interpreter matrix carries the interpreter, so the reports of the matrix
+entries do not overwrite each other. The report is an artifact of the
+workflow run and is readable by everyone who can read the repository.
+
 ---
 
 ## 5. Release Engineering
@@ -713,6 +734,127 @@ never starts a container. The mandatory-variable requirement in
 `docker-compose.yml` is deliberately left untouched, so a real deployment
 still has to supply its own secret.
 
+### 7.3 The compose deployment contract
+
+The compose files are the deployment contract, and the pipeline exercises
+them rather than a hand-written approximation of them. Three properties of
+that contract are asserted by the pipeline and by
+`tests/test_deployment_images.py`.
+
+#### 7.3.1 The migration runs the image the project built
+
+Both compose files declare the backend image **once**, in an extension field
+that the `backend` and the `migrate` service both merge in:
+
+```yaml
+x-backend-image: &backend-image
+  image: powertwin-backend:${COMPOSE_PROJECT_NAME:-powertwin}
+  pull_policy: never
+  build:
+    context: .
+    dockerfile: deployment/Dockerfile.backend
+```
+
+Three properties follow from that declaration, and each of them closes a
+distinct failure:
+
+- **The migration and the backend resolve to one image.** A migration
+  service that named a fixed tag — the previous `powertwin-backend:latest` —
+  applied the schema of whatever build last carried that tag. The mismatch
+  stayed invisible until the application read a column the schema did not
+  have. The two services now resolve to the same name, and the deployment
+  compose file in `deployment/` declares the same anchor.
+- **The image is built from this repository.** Both services carry the same
+  `build:` section, so Compose builds the image instead of fetching it. The
+  image name is scoped by the Compose project name, so the repository root
+  and `deployment/` never overwrite each other's build.
+- **The image is never pulled from a registry.** `pull_policy: never` makes
+  that explicit. A name like `powertwin-backend` could be registered by
+  somebody else; a deployment must never start an image it did not build.
+
+#### 7.3.2 The database image is pinned by digest
+
+The database image is named by digest, not by a floating tag:
+
+```yaml
+image: timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4
+```
+
+`latest-pg16` moves whenever TimescaleDB publishes a release, so a deployment
+that named it could start against a different server than the one it was
+reviewed against. The pinned digest is the image of
+`timescale/timescaledb:2.32.1-pg16`, and it is the **same digest** the
+release pipeline's migration drift gate runs against (section 5.2) and the
+same one the disposable test database of `tests/postgres_container.py` uses.
+One digest, one reviewed database server.
+
+**How the pin is updated.** The digest is a deliberate, reviewed change, never
+an automatic one. The procedure is:
+
+1. Choose the upstream version tag, for example
+   `timescale/timescaledb:2.33.0-pg16`. The tag must name an immutable
+   release, never `latest-pg16`.
+2. Resolve it to its digest, which is the digest of the multi-architecture
+   image index:
+
+   ```bash
+   docker buildx imagetools inspect timescale/timescaledb:2.33.0-pg16 | head -3
+   # Digest: sha256:<the digest to record>
+   ```
+
+3. Record the digest in **all four** places, so that the repository keeps one
+   reviewed server: both compose files, `.github/workflows/release.yml` and
+   `tests/postgres_container.py`. `tests/test_deployment_images.py` asserts
+   that the compose files and the release workflow agree, so a digest that
+   was changed in one place only fails the suite.
+4. Re-run the gates: the migration drift gate of section 5.2 against the new
+   image, and the compose integration check of section 7.3.3. A digest that
+   cannot start and migrate a database is not reviewed, whatever its
+   provenance.
+5. Update the version comment next to the digest in both compose files, and
+   record the change in the release notes of the version that carries it.
+
+#### 7.3.3 The compose integration check
+
+The `infrastructure-ci` job starts the compose stack, runs the migrations
+against a disposable database and verifies the readiness of the backend
+against that migrated database. It proves three things at once: that the
+migration service runs the exact image the project built, that the
+migrations apply to a database that exists only for the job, and that the
+backend reports itself ready against that migrated database.
+
+The check is **bounded**:
+
+- the step carries its own `timeout-minutes`, and the job carries one too;
+- every wait loop has a hard iteration limit (`seq 1 60` with a two-second
+  pause), so a container that never becomes healthy ends the step instead of
+  consuming the runner;
+- the stack is torn down by a `trap … EXIT` handler whether the check passed
+  or failed, and the disposable database is removed with `down --volumes`.
+
+Everything it touches is loopback-bound, and nothing leaves the runner. The
+database is the named volume of a project that exists only for this job
+(`COMPOSE_PROJECT_NAME: powertwin-ci`), and the password is a placeholder
+for a throwaway container that grants access to nothing outside the job. It
+is not a credential, it is never written to a file, it is never uploaded and
+it stops existing with the container.
+
+The check reads the revision the migration recorded **from the database
+itself**, and compares it with the revision the readiness probe expects, so
+the two answers cannot agree merely because they come from the same source.
+
+The same check can be rehearsed locally against the root compose file, with
+the credentials of the local `.env`:
+
+```bash
+docker compose -p powertwin-local-check up -d --build timescaledb migrate backend
+docker compose -p powertwin-local-check ps --all
+docker compose -p powertwin-local-check exec -T timescaledb \
+  psql -U powertwin -d powertwin_db -t -A -c 'SELECT version_num FROM alembic_version'
+curl -s http://127.0.0.1:8000/health/readiness
+docker compose -p powertwin-local-check down --volumes
+```
+
 ---
 
 ## 8. Known Limitations of the CI/CD System
@@ -758,6 +900,18 @@ still has to supply its own secret.
   exercise every topology variant.
 - **The release workflow publishes only on a tag.** A manual dispatch is a
   packaging rehearsal and never creates a GitHub release.
+- **The compose integration check exercises the root compose file only.** The
+  development stack in `deployment/` mounts the repository's sources into the
+  containers, so it is a different deployment and is not started by the
+  pipeline. Both files declare the same image anchor and the same digest, and
+  the rendering tests assert both, but only the root file is started end to
+  end.
+- **The compose files fix the container names, so two stacks cannot run side
+  by side.** `powertwin_backend`, `powertwin_migrate` and
+  `powertwin_timescaledb` are the same names in both files, and the published
+  ports are the same ones as well. The image names are project-scoped, so the
+  builds never overwrite each other, but a second stack has to be started
+  after the first one was torn down.
 
 ---
 

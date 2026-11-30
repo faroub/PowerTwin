@@ -22,6 +22,45 @@ PowerTwin is packaged and deployed as a multi-container microservice application
 - **`timescaledb`**: TimescaleDB container for time-series metrics and audit persistence.
 - There is **no `redis` service**: `docker-compose.yml` defines `timescaledb`, `migrate`, `backend` and `frontend` and nothing else, and no Redis client appears anywhere in the source. The HMI reaches the platform over HTTP polling (2 s on `/api/v1/overview`, 5 s on `/health`), so there is no broadcast layer to decouple.
 
+### 1.2 Image Provenance
+
+A deployment runs only the images it built, and the migration runs the same
+image as the application it prepares the database for.
+
+- **One backend image per Compose project.** Both compose files declare the
+  image once, in an extension field that the `backend` and the `migrate`
+  service merge in:
+
+  ```yaml
+  x-backend-image: &backend-image
+    image: powertwin-backend:${COMPOSE_PROJECT_NAME:-powertwin}
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile.backend
+  ```
+
+  The `migrate` service therefore runs the **exact** image the `backend`
+  service of the same project runs, built from the same source. The previous
+  arrangement — a migration service naming the fixed tag
+  `powertwin-backend:latest` — could apply the schema of one build against
+  the application of another, and the mismatch stayed invisible until the
+  application read a column the schema did not carry. The image name carries
+  the Compose project name, so two projects never overwrite each other's
+  build.
+- **The image is never fetched from a registry.** `pull_policy: never`
+  together with the `build:` section means Compose builds the image from
+  this repository and never pulls it. A name like `powertwin-backend` could
+  be registered by somebody else; a deployment must never start an image it
+  did not build.
+- **The database image is pinned by digest.** The `timescaledb` service names
+  `timescale/timescaledb@sha256:5d7a…`, the image of
+  `timescale/timescaledb:2.32.1-pg16`, instead of the floating
+  `latest-pg16` tag. The same digest is the one the release pipeline's
+  migration drift gate runs against and the one the disposable test database
+  uses, so the repository reviews one database server. The procedure for
+  updating the pin deliberately is in `docs/CI_CD_GUIDE.md` §7.3.2.
+
 ---
 
 ## 2. Network Isolation & Binding Policies

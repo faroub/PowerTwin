@@ -142,6 +142,22 @@ jobs:
             coverage.json
           retention-days: 7
 
+      # The report of a failed run has to be retrievable. The job log can
+      # only be downloaded with repository administration rights, so the JUnit
+      # XML that pytest already writes is uploaded as an artifact that
+      # everyone who can read the repository can download. The upload runs
+      # even when the tests failed - that is the case the report exists for -
+      # and it carries the test report and nothing else: no secret and no
+      # environment file is uploaded.
+      - name: Upload the JUnit Test Report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-junit-report
+          path: junit.xml
+          if-no-files-found: warn
+          retention-days: 7
+
   backend-interpreter-compatibility:
     name: Backend Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -212,3 +228,17 @@ jobs:
             tail -n 100 pytest-output.txt || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The report of a failed run has to be retrievable, for the same reason
+      # and under the same conditions as in the job above. The artifact name
+      # carries the interpreter, so the reports of the matrix entries do not
+      # overwrite each other. Only the test report is uploaded: no secret and
+      # no environment file.
+      - name: Upload the JUnit Test Report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-junit-report-py${{ matrix.python-version }}
+          path: junit.xml
+          if-no-files-found: warn
+          retention-days: 7

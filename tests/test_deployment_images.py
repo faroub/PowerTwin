@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
 import threading
 from collections.abc import Iterator
@@ -37,6 +39,7 @@ COMPOSE_FILES = (
     REPO_ROOT / "deployment" / "docker-compose.yml",
 )
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+BACKEND_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "reusable-backend.yml"
 SECURITY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "security.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 MIGRATION_ENV = REPO_ROOT / "backend" / "migrations" / "env.py"
@@ -45,6 +48,24 @@ MIGRATION_VERSIONS = REPO_ROOT / "backend" / "migrations" / "versions"
 # The value the CI workflow supplies to the compose validation step. It is a
 # placeholder for a syntax check, not a credential.
 VALIDATION_PLACEHOLDER = "ci-compose-validation-placeholder-not-a-credential"
+
+# The value the CI workflow supplies to the compose integration step. It is a
+# placeholder for a throwaway container that lives and dies with the job, not
+# a credential.
+INTEGRATION_PLACEHOLDER = "ci-compose-integration-placeholder-not-a-credential"
+
+# The digest-pinned TimescaleDB image the whole repository agrees on. The
+# release pipeline's migration drift gate runs against it, the disposable
+# test database uses it, and both compose files deploy it. One digest, one
+# reviewed database server.
+REVIEWED_TIMESCALEDB_IMAGE = (
+    "timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4"
+)
+
+# The project name the rendering tests render a compose file under. The
+# rendered image name carries it, so a project can never run the image of
+# another project.
+RENDER_PROJECT = "powertwin-render-test"
 
 
 def _load_module(module_name: str, path: Path) -> ModuleType:
@@ -228,6 +249,203 @@ class TestComposeFiles:
         )
 
 
+def _render_compose(path: Path, project: str = RENDER_PROJECT) -> dict:
+    """Render a compose file the way Compose renders it for a project.
+
+    The rendering is offline: it resolves the interpolation and the merge
+    keys of the file and reads nothing else. The password is a placeholder
+    that satisfies the mandatory-variable requirement of the file and grants
+    access to nothing.
+    """
+    environment = dict(os.environ)
+    environment["POSTGRES_PASSWORD"] = VALIDATION_PLACEHOLDER
+    environment["COMPOSE_PROJECT_NAME"] = project
+
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(path), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        env=environment,
+        cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, f"the compose file did not render: {result.stderr}"
+    rendered: dict = json.loads(result.stdout)
+    return rendered
+
+
+class TestComposeImageSelection:
+    """The migration must run the image the project built, not a fixed tag.
+
+    A migration service that names `powertwin-backend:latest` runs whatever
+    image happens to carry that tag: the one a previous build left behind, the
+    one an operator built by hand, or the one a registry serves under that
+    name. The schema it applies then belongs to a different build than the
+    application that reads it, and the mismatch stays invisible until a
+    column is missing.
+
+    The migration therefore has to resolve to the same image as the backend of
+    the same Compose project, and that image has to be built from this
+    repository rather than fetched from a registry.
+    """
+
+    @staticmethod
+    def _services(path: Path) -> dict:
+        compose = yaml.safe_load(path.read_text())
+        services = compose["services"]
+        assert isinstance(services, dict)
+        return services
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_migration_and_the_backend_run_the_same_image(self, path: Path) -> None:
+        services = self._services(path)
+        assert services["migrate"]["image"] == services["backend"]["image"], (
+            f"{path.name} runs the migration from a different image than the "
+            "backend; the schema and the application would come from two "
+            "different builds"
+        )
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_migration_service_builds_the_image_it_runs(self, path: Path) -> None:
+        services = self._services(path)
+        assert services["migrate"]["build"] == services["backend"]["build"], (
+            f"{path.name} builds the backend image for one service only, so the "
+            "migration would be started from an image Compose did not build"
+        )
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_backend_image_is_never_pulled_from_a_registry(self, path: Path) -> None:
+        services = self._services(path)
+        for service_name in ("backend", "migrate"):
+            assert services[service_name]["pull_policy"] == "never", (
+                f"{path.name} lets the {service_name} service pull its image "
+                "from a registry; a name that exists on Docker Hub could be "
+                "substituted for the image this deployment was built from"
+            )
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_image_name_carries_the_compose_project(self, path: Path) -> None:
+        services = self._services(path)
+        image = services["backend"]["image"]
+        assert "COMPOSE_PROJECT_NAME" in image, (
+            f"{path.name} names the backend image {image!r} without the project "
+            "name; two projects would overwrite each other's build"
+        )
+        assert not image.endswith(":latest"), (
+            f"{path.name} names the backend image {image!r} with the floating `latest` tag"
+        )
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_no_compose_file_names_a_floating_backend_tag(self, path: Path) -> None:
+        text = path.read_text()
+        assert "powertwin-backend:latest" not in text, (
+            f"{path.name} still names the fixed image `powertwin-backend:latest`, "
+            "which is whatever build last carried that tag"
+        )
+
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_database_image_is_pinned_by_digest(self, path: Path) -> None:
+        services = self._services(path)
+        image = services["timescaledb"]["image"]
+        assert image.startswith("timescale/timescaledb@sha256:"), (
+            f"{path.name} names the database image {image!r} by a floating tag; "
+            "the server a deployment starts against has to be the reviewed one"
+        )
+        assert image == REVIEWED_TIMESCALEDB_IMAGE, (
+            f"{path.name} deploys a database image that the rest of the repository does not review"
+        )
+
+    def test_the_database_image_is_the_one_the_release_pipeline_reviews(self) -> None:
+        release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
+        services = release["jobs"]["release-build"]["services"]
+        assert isinstance(services, dict)
+        service = next(iter(services.values()))
+        assert service["image"] == REVIEWED_TIMESCALEDB_IMAGE, (
+            "the release pipeline's migration drift gate runs against a "
+            "different database image than the compose files deploy"
+        )
+
+
+class TestComposeRendering:
+    """The rendered project must agree with the files it was rendered from.
+
+    The assertions above read the compose files as they are written. These
+    ones read the project as Compose actually resolves it, with the
+    interpolation and the merge keys applied, because that is the project an
+    operator starts.
+    """
+
+    @staticmethod
+    def _docker_available() -> bool:
+        try:
+            result = subprocess.run(
+                ["docker", "info", "--format", "ID"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=True,
+            )
+        except (subprocess.SubprocessError, FileNotFoundError, OSError):
+            return False
+        return result.stdout.strip() != ""
+
+    @pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_rendered_project_runs_one_image_for_the_backend_and_the_migration(
+        self, path: Path
+    ) -> None:
+        rendered = _render_compose(path)
+        services = rendered["services"]
+        assert services["migrate"]["image"] == services["backend"]["image"], (
+            f"{path.name} renders the migration and the backend onto different images"
+        )
+
+    @pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_rendered_image_carries_the_project_name(self, path: Path) -> None:
+        rendered = _render_compose(path)
+        image = rendered["services"]["backend"]["image"]
+        assert image == f"powertwin-backend:{RENDER_PROJECT}", (
+            f"{path.name} renders the backend image as {image!r}; the image of "
+            "one project must not be the image of another"
+        )
+
+    @pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_rendered_project_builds_the_backend_image_from_the_repository(
+        self, path: Path
+    ) -> None:
+        rendered = _render_compose(path)
+        services = rendered["services"]
+        for service_name in ("backend", "migrate"):
+            build = services[service_name].get("build")
+            assert build, f"{path.name} renders the {service_name} service without a build"
+            assert Path(build["context"]).resolve() == REPO_ROOT, (
+                f"{path.name} builds the {service_name} image from "
+                f"{build['context']} rather than from the repository"
+            )
+            assert services[service_name]["pull_policy"] == "never", (
+                f"{path.name} renders the {service_name} service with a pull "
+                "policy that allows a registry to supply the image"
+            )
+
+    @pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_rendered_project_publishes_only_loopback_ports(self, path: Path) -> None:
+        rendered = _render_compose(path)
+        for service_name, service in rendered["services"].items():
+            for port in service.get("ports") or []:
+                assert port.get("host_ip") == "127.0.0.1", (
+                    f"{path.name} publishes {port} of the {service_name} service "
+                    "on an interface other than the loopback one"
+                )
+
+    @pytest.mark.skipif(not _docker_available(), reason="Docker is not available")
+    @pytest.mark.parametrize("path", COMPOSE_FILES, ids=lambda p: p.name)
+    def test_the_rendered_database_image_is_the_reviewed_digest(self, path: Path) -> None:
+        rendered = _render_compose(path)
+        assert rendered["services"]["timescaledb"]["image"] == REVIEWED_TIMESCALEDB_IMAGE
+
+
 class TestCiWorkflow:
     """The pipeline must validate the compose file without weakening it."""
 
@@ -246,6 +464,210 @@ class TestCiWorkflow:
         text = CI_WORKFLOW.read_text()
         assert "powertwin-backend:ci-test" in text
         assert "simulation_only" in text
+
+
+class TestCiBackendSmokeTest:
+    """The smoke test must be able to pass on a container without a database.
+
+    The smoke test runs the built image on its own, deliberately without a
+    database. The image's own health probe asks the readiness question, and
+    as long as no migrated database is reachable the readiness answer is a
+    503 - so the image's probe reports the container as unhealthy and the
+    step waits for a container that can never become healthy.
+
+    The step therefore gives the container the liveness probe the compose
+    deployment uses, and checks the readiness answer separately, where a 503
+    is accepted as long as the answer still carries the safety report.
+
+    The image's own probe is deliberately left on readiness: a deployment
+    that relies on it must not report a healthy container while the
+    database is unreachable or unmigrated. Only the smoke test, which has no
+    database by design, is given the weaker probe.
+    """
+
+    @staticmethod
+    def _smoke_step() -> dict:
+        workflow = yaml.safe_load(CI_WORKFLOW.read_text())
+        steps = workflow["jobs"]["infrastructure-ci"]["steps"]
+        candidates = [
+            step
+            for step in steps
+            if step.get("name") == "Verify Backend Container Starts and Reports Healthy"
+        ]
+        assert len(candidates) == 1, (
+            f"the pipeline must smoke-test the built image in exactly one step, "
+            f"found {len(candidates)}"
+        )
+        step: dict = candidates[0]
+        return step
+
+    def test_the_smoke_test_container_probes_liveness(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "--health-cmd" in run, (
+            "the smoke test runs the image without a database, so it has to "
+            "declare a probe the container can satisfy"
+        )
+        assert "/health/liveness" in run, (
+            "the smoke test probes readiness on a container that has no "
+            "database, so the container can never become healthy"
+        )
+
+    def test_the_smoke_test_still_checks_the_safety_invariants(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "simulation_only" in run
+        assert "hardware_integration_enabled" in run
+        assert "/health/readiness" in run, (
+            "the smoke test has to read the readiness answer, which is the "
+            "answer that carries the safety report"
+        )
+
+    def test_the_smoke_test_still_binds_to_the_loopback_interface(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "127.0.0.1:8000:8000" in run, (
+            "the smoke test publishes the container on an address other than the loopback interface"
+        )
+
+    def test_the_image_keeps_its_readiness_probe(self) -> None:
+        """The weaker probe belongs to the smoke test, not to the image.
+
+        A deployment that relies on the image's built-in probe must not be
+        told that the container is healthy while the database is unreachable
+        or unmigrated.
+        """
+        dockerfile = (REPO_ROOT / "deployment" / "Dockerfile.backend").read_text()
+        assert "/health/readiness" in dockerfile, (
+            "the image's own health probe must keep asking the readiness "
+            "question, so a deployment is not told that a backend without a "
+            "migrated database is healthy"
+        )
+
+
+def _compose_integration_step() -> dict:
+    """Return the step of the CI workflow that starts the compose stack."""
+    workflow = yaml.safe_load(CI_WORKFLOW.read_text())
+    job = workflow["jobs"]["infrastructure-ci"]
+    steps = job["steps"]
+    candidates = [step for step in steps if "docker compose up" in step.get("run", "")]
+    assert len(candidates) == 1, (
+        f"the pipeline must start the compose stack in exactly one step, found {len(candidates)}"
+    )
+    step: dict = candidates[0]
+    return step
+
+
+class TestComposeIntegrationCheck:
+    """The pipeline must exercise the compose file, not an approximation of it.
+
+    The compose file is the deployment contract. A pipeline that builds the
+    image and starts it on its own proves that the image works, but not that
+    the deployment works: the migration service, the migration image and the
+    readiness answer of a migrated database stay untested until an operator
+    finds the problem.
+    """
+
+    def test_the_pipeline_starts_the_stack_and_runs_the_migrations(self) -> None:
+        run = _compose_integration_step()["run"]
+        assert "docker compose up" in run, "the pipeline never starts the compose stack"
+        assert "migrate" in run, "the pipeline starts the stack without the migration service"
+        assert "alembic_version" in run, (
+            "the pipeline does not check that the migration recorded a revision"
+        )
+
+    def test_the_check_verifies_the_readiness_of_the_migrated_database(self) -> None:
+        run = _compose_integration_step()["run"]
+        assert "/health/readiness" in run, (
+            "the pipeline does not read the readiness answer of the migrated database"
+        )
+        assert '"ready"' in run or "'ready'" in run, (
+            "the pipeline does not require the backend to report itself ready"
+        )
+        assert "current_revision" in run, (
+            "the pipeline does not compare the revision the database records "
+            "with the revision the release expects"
+        )
+
+    def test_the_check_is_bounded(self) -> None:
+        step = _compose_integration_step()
+        assert step.get("timeout-minutes"), (
+            "the compose integration check has no timeout of its own"
+        )
+        run = step["run"]
+        assert run.count("seq 1 ") >= 2, (
+            "every wait loop of the check has to carry a hard iteration limit"
+        )
+        assert "sleep 2" in run
+
+    def test_the_check_tears_the_stack_and_the_database_down(self) -> None:
+        run = _compose_integration_step()["run"]
+        assert "down --volumes" in run, "the check leaves the disposable database behind"
+        assert "trap cleanup EXIT" in run, "the check does not tear the stack down when it fails"
+
+    def test_the_check_runs_in_a_project_of_its_own(self) -> None:
+        step = _compose_integration_step()
+        assert step["env"]["COMPOSE_PROJECT_NAME"], (
+            "the check runs the compose project of the checkout, where it "
+            "could touch an image or a database that belongs to another project"
+        )
+
+    def test_the_check_uses_a_throwaway_password(self) -> None:
+        step = _compose_integration_step()
+        assert step["env"]["POSTGRES_PASSWORD"] == INTEGRATION_PLACEHOLDER, (
+            "the compose integration check does not use the throwaway password"
+        )
+
+    def test_the_check_publishes_nothing_but_loopback(self) -> None:
+        run = _compose_integration_step()["run"]
+        assert "127.0.0.1:8000" in run, (
+            "the check reads the backend on an address other than the loopback interface"
+        )
+
+
+class TestBackendWorkflowArtifacts:
+    """The report of a failed run has to be retrievable without secrets."""
+
+    @staticmethod
+    def _uploads() -> list[tuple[str, dict]]:
+        workflow = yaml.safe_load(BACKEND_WORKFLOW.read_text())
+        uploads: list[tuple[str, dict]] = []
+        for job_name, job in workflow["jobs"].items():
+            for step in job.get("steps") or []:
+                if "upload-artifact" in step.get("uses", ""):
+                    uploads.append((job_name, step))
+        return uploads
+
+    def test_every_job_that_writes_a_report_uploads_it(self) -> None:
+        workflow = yaml.safe_load(BACKEND_WORKFLOW.read_text())
+        for job_name in ("backend-test", "backend-interpreter-compatibility"):
+            steps = workflow["jobs"][job_name]["steps"]
+            assert any("--junitxml=junit.xml" in step.get("run", "") for step in steps), (
+                f"{job_name} writes no JUnit report"
+            )
+            uploads = [
+                step for step in steps if (step.get("with") or {}).get("path") == "junit.xml"
+            ]
+            assert len(uploads) == 1, f"{job_name} uploads its JUnit report {len(uploads)} times"
+            assert uploads[0].get("if") == "always()", (
+                f"{job_name} uploads its JUnit report only when the run "
+                "succeeded, which is the case the report is not needed in"
+            )
+
+    def test_the_junit_reports_of_the_matrix_do_not_overwrite_each_other(self) -> None:
+        names = [
+            (step.get("with") or {}).get("name")
+            for job_name, step in self._uploads()
+            if (step.get("with") or {}).get("path") == "junit.xml"
+        ]
+        assert len(names) == len(set(names)), (
+            f"two jobs upload their JUnit report under the same name: {names}"
+        )
+
+    def test_no_uploaded_artifact_carries_an_environment_file(self) -> None:
+        for job_name, step in self._uploads():
+            path = (step.get("with") or {}).get("path") or ""
+            for entry in path.splitlines():
+                assert ".env" not in entry, (
+                    f"{job_name} uploads {entry}, which may carry an environment file"
+                )
 
 
 class TestDependencyLock:
