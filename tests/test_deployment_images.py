@@ -466,6 +466,82 @@ class TestCiWorkflow:
         assert "simulation_only" in text
 
 
+class TestCiBackendSmokeTest:
+    """The smoke test must be able to pass on a container without a database.
+
+    The smoke test runs the built image on its own, deliberately without a
+    database. The image's own health probe asks the readiness question, and
+    as long as no migrated database is reachable the readiness answer is a
+    503 - so the image's probe reports the container as unhealthy and the
+    step waits for a container that can never become healthy.
+
+    The step therefore gives the container the liveness probe the compose
+    deployment uses, and checks the readiness answer separately, where a 503
+    is accepted as long as the answer still carries the safety report.
+
+    The image's own probe is deliberately left on readiness: a deployment
+    that relies on it must not report a healthy container while the
+    database is unreachable or unmigrated. Only the smoke test, which has no
+    database by design, is given the weaker probe.
+    """
+
+    @staticmethod
+    def _smoke_step() -> dict:
+        workflow = yaml.safe_load(CI_WORKFLOW.read_text())
+        steps = workflow["jobs"]["infrastructure-ci"]["steps"]
+        candidates = [
+            step
+            for step in steps
+            if step.get("name") == "Verify Backend Container Starts and Reports Healthy"
+        ]
+        assert len(candidates) == 1, (
+            f"the pipeline must smoke-test the built image in exactly one step, "
+            f"found {len(candidates)}"
+        )
+        step: dict = candidates[0]
+        return step
+
+    def test_the_smoke_test_container_probes_liveness(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "--health-cmd" in run, (
+            "the smoke test runs the image without a database, so it has to "
+            "declare a probe the container can satisfy"
+        )
+        assert "/health/liveness" in run, (
+            "the smoke test probes readiness on a container that has no "
+            "database, so the container can never become healthy"
+        )
+
+    def test_the_smoke_test_still_checks_the_safety_invariants(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "simulation_only" in run
+        assert "hardware_integration_enabled" in run
+        assert "/health/readiness" in run, (
+            "the smoke test has to read the readiness answer, which is the "
+            "answer that carries the safety report"
+        )
+
+    def test_the_smoke_test_still_binds_to_the_loopback_interface(self) -> None:
+        run = self._smoke_step()["run"]
+        assert "127.0.0.1:8000:8000" in run, (
+            "the smoke test publishes the container on an address other than the loopback interface"
+        )
+
+    def test_the_image_keeps_its_readiness_probe(self) -> None:
+        """The weaker probe belongs to the smoke test, not to the image.
+
+        A deployment that relies on the image's built-in probe must not be
+        told that the container is healthy while the database is unreachable
+        or unmigrated.
+        """
+        dockerfile = (REPO_ROOT / "deployment" / "Dockerfile.backend").read_text()
+        assert "/health/readiness" in dockerfile, (
+            "the image's own health probe must keep asking the readiness "
+            "question, so a deployment is not told that a backend without a "
+            "migrated database is healthy"
+        )
+
+
 def _compose_integration_step() -> dict:
     """Return the step of the CI workflow that starts the compose stack."""
     workflow = yaml.safe_load(CI_WORKFLOW.read_text())

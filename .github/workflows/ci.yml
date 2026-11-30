@@ -119,7 +119,7 @@ jobs:
           docker build -t powertwin-backend:ci-test -f deployment/Dockerfile.backend .
 
       # Building the image is not evidence that the image works. This step
-      # starts the container, waits for the image's own health probe to report
+      # starts the container, waits for the container's health probe to report
       # healthy and then checks the safety invariants of the running service.
       # It binds to the loopback interface only, exactly like the compose file.
       - name: Verify Backend Container Starts and Reports Healthy
@@ -127,7 +127,18 @@ jobs:
           set -euo pipefail
           container=powertwin-backend-ci-smoke
           docker rm -f "$container" >/dev/null 2>&1 || true
-          docker run -d --name "$container" -p 127.0.0.1:8000:8000 powertwin-backend:ci-test >/dev/null
+          # The smoke test runs the image on its own, deliberately without a
+          # database, so the image's own readiness-coupled probe cannot be
+          # satisfied: as long as no migrated database is reachable, the
+          # readiness answer is a 503 and the probe reports the container as
+          # unhealthy. The container is therefore given the same liveness
+          # probe the compose deployment uses, and the readiness answer is
+          # checked separately below, where a 503 is accepted as long as the
+          # answer still carries the safety report.
+          docker run -d --name "$container" \
+            --health-cmd '/opt/venv/bin/python /app/deployment/healthcheck.py /health/liveness' \
+            --health-interval 10s --health-timeout 5s --health-start-period 20s --health-retries 3 \
+            -p 127.0.0.1:8000:8000 powertwin-backend:ci-test >/dev/null
           status=""
           for _ in $(seq 1 30); do
             status="$(docker inspect --format='{{.State.Health.Status}}' "$container" 2>/dev/null || echo missing)"
