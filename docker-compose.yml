@@ -1,6 +1,38 @@
+# The backend image is declared once and shared by the two services that run
+# it.
+#
+# The migration has to run the exact image the backend runs. A migration
+# service that names a fixed tag can apply the schema of one build against
+# the application of another, and the mismatch stays invisible until the
+# application reads a column the schema does not carry. The image name is
+# therefore derived from the Compose project, so that the migration service
+# and the backend service of one project always resolve to one image, and two
+# projects never overwrite each other's build.
+#
+# `pull_policy: never` makes the intent explicit: the image is built from
+# this repository's source and is never fetched from a registry, so a name
+# that happens to exist on Docker Hub can never be substituted for the image
+# this deployment was built from. The `build:` section is repeated in both
+# services through the same anchor, so the migration container is never
+# started from an image that Compose did not build.
+x-backend-image: &backend-image
+  image: powertwin-backend:${COMPOSE_PROJECT_NAME:-powertwin}
+  pull_policy: never
+  build:
+    context: .
+    dockerfile: deployment/Dockerfile.backend
+
 services:
   timescaledb:
-    image: timescale/timescaledb:latest-pg16
+    # The database image is pinned by digest rather than by a floating tag.
+    # `latest-pg16` moves whenever TimescaleDB publishes a release, so a
+    # deployment that names it can silently start against a different server
+    # than the one it was reviewed against. The digest below is the image of
+    # `timescale/timescaledb:2.32.1-pg16`; it is the same digest the release
+    # pipeline's migration drift gate runs against and the same one the
+    # disposable test database uses. See docs/CI_CD_GUIDE.md for how the pin
+    # is reviewed and updated.
+    image: timescale/timescaledb@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4
     container_name: powertwin_timescaledb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-powertwin}
@@ -28,7 +60,9 @@ services:
   # two. The migration stub ships no version pin of its own to prove the
   # migration it applies matches the release it was recorded against.
   migrate:
-    image: powertwin-backend:latest
+    # The very image the backend service of this project runs, built from the
+    # same source. See the `x-backend-image` anchor at the top of this file.
+    <<: *backend-image
     container_name: powertwin_migrate
     environment:
       POSTGRES_SERVER: timescaledb
@@ -46,9 +80,10 @@ services:
     command: ["python", "-m", "alembic", "-c", "backend/alembic.ini", "upgrade", "head"]
 
   backend:
-    build:
-      context: .
-      dockerfile: deployment/Dockerfile.backend
+    # The very image the migration service of this project runs, built from
+    # the same source. See the `x-backend-image` anchor at the top of this
+    # file.
+    <<: *backend-image
     container_name: powertwin_backend
     environment:
       POSTGRES_SERVER: timescaledb
