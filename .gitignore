@@ -43,6 +43,11 @@ htmlcov/
 nosetests.xml
 coverage.xml
 coverage.json
+# The JUnit report and the captured test output are written into the
+# repository root by the pipeline and by a local run of the same command.
+# They are reports of a run, not sources, and they are never committed.
+junit.xml
+pytest-output.txt
 *.cover
 *.py.qual
 .hypothesis/
