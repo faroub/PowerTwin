@@ -164,3 +164,4 @@ npm run test:e2e
 - [docs/POWER_TWIN_REMAINING_WORK.md](docs/POWER_TWIN_REMAINING_WORK.md)
 - [docs/20_SYSTEM_INTEGRATION_AND_RELEASE_READINESS_REPORT.md](docs/20_SYSTEM_INTEGRATION_AND_RELEASE_READINESS_REPORT.md)
 - [docs/CI_CD_GUIDE.md](docs/CI_CD_GUIDE.md)
+- [docs/USER_MANUAL.md](docs/USER_MANUAL.md) — build, start, use, and extend the simulator.
