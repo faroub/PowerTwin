@@ -52,6 +52,9 @@ Edit `.env` and set:
 
 - `POSTGRES_PASSWORD` to a unique secret of at least 20 characters.
 - `POWERTWIN_DEV_PASSWORD` to a password of your choice for local HMI login.
+- Leave `POSTGRES_DB=powertwin_db` unless you have deliberately created a
+  different database. This is the database name, not a place to paste a
+  generated password.
 
 To generate a database secret locally, for example:
 
@@ -201,6 +204,11 @@ journal data.
 
 ### Troubleshooting
 
+- **Migration says a database does not exist:** verify `POSTGRES_DB` in `.env`
+  matches a database in the existing PostgreSQL volume. The default local
+  database is `powertwin_db`. Changing the environment variable does not
+  rename or create a database in an already-initialized volume; do not delete
+  the volume just to correct this name.
 - **`ERR_CONNECTION_REFUSED` at `127.0.0.1:5173`:** check that Docker is
   running, then inspect `docker compose ps -a` and the frontend/backend logs.
   The frontend waits for a healthy backend, which in turn waits for the
