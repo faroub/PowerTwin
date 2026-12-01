@@ -99,24 +99,23 @@ class TopologyValidator:
 
         # 4. Voltage Matching Check
         if config.pcs_units and config.transformers:
-            pcs_ac_v = config.pcs_units[0].ac_voltage_v
-            xfrm_pri_v = config.transformers[0].primary_voltage_v
-            if pcs_ac_v != xfrm_pri_v:
-                msg = (
-                    f"Voltage mismatch: PCS AC voltage ({pcs_ac_v:.1f} V) does not match "
-                    f"Transformer primary voltage ({xfrm_pri_v:.1f} V)."
-                )
-                errors.append(msg)
+            for pcs in config.pcs_units:
+                for transformer in config.transformers:
+                    if pcs.ac_voltage_v != transformer.primary_voltage_v:
+                        errors.append(
+                            f"Voltage mismatch: PCS '{pcs.pcs_id}' AC voltage "
+                            f"({pcs.ac_voltage_v:.1f} V) does not match Transformer "
+                            f"'{transformer.transformer_id}' primary voltage "
+                            f"({transformer.primary_voltage_v:.1f} V)."
+                        )
 
-        if config.transformers and config.poi:
-            xfrm_sec_v = config.transformers[0].secondary_voltage_v
-            poi_v = config.poi.nominal_voltage_v
-            if xfrm_sec_v != poi_v:
-                msg = (
-                    f"Voltage mismatch: Transformer secondary voltage ({xfrm_sec_v:.1f} V) "
-                    f"does not match POI nominal voltage ({poi_v:.1f} V)."
+        for transformer in config.transformers:
+            if transformer.secondary_voltage_v != config.poi.nominal_voltage_v:
+                errors.append(
+                    f"Voltage mismatch: Transformer '{transformer.transformer_id}' secondary "
+                    f"voltage ({transformer.secondary_voltage_v:.1f} V) does not match POI "
+                    f"nominal voltage ({config.poi.nominal_voltage_v:.1f} V)."
                 )
-                errors.append(msg)
 
         # 5. Plugin Availability & Compatibility Check
         reg_manifests = {m.plugin_id: m for m in self.plugin_registry.get_registered_manifests()}

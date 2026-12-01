@@ -5,7 +5,7 @@ import os
 import secrets
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from backend.app.core.secrets import REDACTED_PLACEHOLDER
@@ -25,7 +25,19 @@ class Settings(BaseSettings):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self._apply_environment_specific_secret_defaults()
         self._validate_password_config()
+
+    def _apply_environment_specific_secret_defaults(self) -> None:
+        """Generate local-only random secrets after all settings sources resolve."""
+        for field_name in ("JWT_SECRET_KEY", "POSTGRES_PASSWORD"):
+            value = getattr(self, field_name)
+            if value.strip():
+                continue
+            if self.ENVIRONMENT == "production":
+                setattr(self, field_name, "")
+            else:
+                setattr(self, field_name, secrets.token_hex(32))
 
     def _validate_password_config(self) -> None:
         """Warn (never block) when a database password is weaker than the guidance."""
@@ -42,56 +54,13 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_V1_STR: str = "/api/v1"
 
-    @staticmethod
-    def _generate_jwt_secret() -> str:
-        """Generate a cryptographically secure JWT signing key.
-
-        Production deployments inherit no default; `validate_safety_invariants`
-        treat a missing key as a fatal failure so that an unprotected secret can
-        never accidentally sign production tokens.
-        """
-        env_value = os.getenv("JWT_SECRET_KEY", "").strip()
-        if env_value:
-            return env_value
-        if os.getenv("ENVIRONMENT", "development") == "production":
-            return ""
-        return secrets.token_hex(32)
-
-    @staticmethod
-    def _secret_from_env(name: str) -> str:
-        """Read a secret from the environment, treating a blank value as unset.
-
-        This is the fallback used when the settings source supplies no value
-        at all. The authoritative guard against a blank secret is the
-        `_reject_blank_*` field validator, which also covers a value that the
-        settings source resolves to an empty string.
-        """
-        value = os.getenv(name, "")
-        return value if value.strip() else ""
-
-    @field_validator("JWT_SECRET_KEY", mode="after")
-    @classmethod
-    def _reject_blank_jwt_secret(cls, value: str) -> str:
-        """Replace a blank JWT signing key outside production.
-
-        A key that is exported but empty must never sign session tokens. In
-        production the blank value is preserved so that
-        `validate_safety_invariants` fails the start-up closed; in every other
-        environment a random per-process key is generated instead.
-        """
-        if value.strip():
-            return value
-        if os.getenv("ENVIRONMENT", "development") == "production":
-            return ""
-        return secrets.token_hex(32)
-
     # Authentication & Security
     #
     # No default secret is embedded: in development/testing a new cryptographically
     # secure key is generated on startup, while production deployments require an
     # explicit and strong key (checked at startup in `validate_safety_invariants`).
     JWT_SECRET_KEY: str = Field(
-        default_factory=lambda: Settings._generate_jwt_secret(),
+        default="",
         description="Secret key for JWT signing. Must be set to a strong secret in production.",
     )
     JWT_SECRET_MIN_BYTES: int = 32
@@ -210,33 +179,17 @@ class Settings(BaseSettings):
     PROTOCOL_GATEWAY_PORT: int = Field(default=5020, description="Modbus TCP Server port")
 
     # Database Settings
-    # Default values are environment overrides; POSTGRES_PASSWORD itself defaults to a
-    # per-process random string so no codified credential leaks through the source.
+    # POSTGRES_PASSWORD is resolved with the other settings, then a local-only
+    # random value is generated if it is blank. Production keeps it blank so
+    # validate_safety_invariants rejects the configuration at startup.
     POSTGRES_SERVER: str = Field(default_factory=lambda: os.getenv("POSTGRES_SERVER", "localhost"))
     POSTGRES_PORT: int = Field(default_factory=lambda: int(os.getenv("POSTGRES_PORT", "5432")))
     POSTGRES_USER: str = Field(default_factory=lambda: os.getenv("POSTGRES_USER", "powertwin"))
     POSTGRES_PASSWORD: str = Field(
-        default_factory=lambda: (
-            Settings._secret_from_env("POSTGRES_PASSWORD") or secrets.token_hex(32)
-        ),
+        default="",
         description="Override: MUST be set to a strong secret in production.",
     )
     POSTGRES_DB: str = Field(default_factory=lambda: os.getenv("POSTGRES_DB", "powertwin_db"))
-
-    @field_validator("POSTGRES_PASSWORD", mode="after")
-    @classmethod
-    def _reject_blank_database_password(cls, value: str) -> str:
-        """Replace a blank database password with a random per-process secret.
-
-        A password that is exported but empty (for example by a Compose file
-        that expands an undefined `${POSTGRES_PASSWORD}` to an empty string)
-        must never be used to authenticate against the historian. An empty
-        credential is replaced by a random value so the connection fails
-        closed instead of succeeding with no password at all.
-        """
-        if value.strip():
-            return value
-        return secrets.token_hex(32)
 
     @property
     def DATABASE_URL(self) -> str:

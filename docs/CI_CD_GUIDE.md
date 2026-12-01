@@ -59,7 +59,7 @@ validation, the release-version validation and the endurance campaign —
 passed on each. The endurance fingerprint was the identical `58d28d0aab4cd788`
 on all three, so the determinism is a property of the model rather than of a
 single CPython build. **That run is a historical record**: the suite has grown
-since, and the current gate runs **894 tests in 46 files**.
+since, and the current gate runs **996 tests in 48 files**.
 
 ### 2.2 Static analysis configuration
 
@@ -701,12 +701,12 @@ The two policies separate the two package families by the party that owns
 them:
 
 - **Operating-system packages belong to the distribution.** The scan fails on
-  every critical or high advisory **that has a fix available**, and the image
-  build runs `apt-get upgrade` so that the newest published patches are always
-  present. The day Debian publishes a fix, the advisory stops being unfixed,
-  the scan starts reporting it, and the build fails until the image picks the
-  patch up. The gate therefore cannot silently rot, and it cannot be satisfied
-  by ignoring an advisory: no ignore file is used at all.
+  every critical or high advisory **that has a fix available**. The backend
+  build runs `apt-get upgrade` for Debian; the frontend build runs
+  `apk upgrade --no-cache` for Alpine. When either distribution publishes a
+  fix, the image picks it up and the scan continues to enforce the policy.
+  The gate cannot silently rot or be satisfied by ignoring an advisory: no
+  ignore file is used at all.
 - **Application packages belong to this project.** Every one of them can be
   changed by editing a pin in `backend/requirements.txt`, so the scan holds
   them to the strictest policy: no critical and no high advisory is accepted,
@@ -714,8 +714,8 @@ them:
   application package family, the inherited Debian advisories cannot mask a
   finding in it.
 
-The measured result against the rebuilt images is **0 critical, 0 high with a
-fix**, for both images. The full, unfiltered scan of the backend image reports
+The measured result against the latest rebuilt images is **0 critical, 0 high
+with a fix**, for both images. The full, unfiltered scan of the backend image reports
 53 high findings across 21 packages, all 13 advisory identifiers of which are
 inherited from the unmodified base image and all of which are unfixable
 upstream. The frontend image reports zero findings of every severity. The

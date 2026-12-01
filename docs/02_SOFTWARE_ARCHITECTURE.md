@@ -110,7 +110,7 @@ graph TD
 - **Responsibility**: Provides operators with visualization, single-line diagrams (SLD), interactive controls, alarm banners, and historical trends. Built with React and TypeScript. **20 views; ten read the backend and ten render the reference plant's illustrative equipment parameters.**
 
 ### 2.8 Plugin System (`plugins/`)
-- **Responsibility**: Provides sandboxed interfaces for third-party or vendor-specific equipment models and control strategies. `plugins/vendor/` holds the vendor models and `plugins/grid_services/` the seven grid-service plugins.
+- **Responsibility**: Provides typed interfaces for the explicit built-in equipment and grid-service plugins. Plugins execute in-process; process/thread sandboxing and untrusted third-party plugin isolation are **NOT IMPLEMENTED**. `plugins/vendor/` holds illustrative vendor-specific models and `plugins/grid_services/` the seven grid-service plugins.
 
 ---
 

@@ -534,8 +534,19 @@ all. The single-stage image previously retained `build-essential` and
 `libpq-dev`, which dragged in `linux-libc-dev`, the Kerberos chain, the
 ncurses and Perl trees and the whole GCC and binutils toolchain. That change
 removed **105** of the 158 high-severity findings and shrank the image from
-609 MB to 281 MB. The runtime layer additionally runs `apt-get upgrade`, so
-the newest patches the distribution has published are always applied.
+609 MB to 281 MB. The backend runtime runs `apt-get upgrade`, and the frontend
+runtime runs `apk upgrade --no-cache`, so each image applies OS patches
+published after its digest-pinned base image was built.
+
+That security-update policy has a reproducibility trade-off: neither the
+Debian nor Alpine repository is snapshotted or version-locked, so rebuilding
+from the same base-image digest at a later date can install a different set
+of OS packages. The images are therefore not guaranteed to be byte-for-byte
+reproducible at the OS-package layer. A future reproducibility change should
+use immutable Debian and Alpine package snapshots or equivalent version
+locks, refreshed on an explicit security-update cadence and still covered by
+the existing image scans. Do not remove either package-upgrade step until
+that replacement policy is approved and tested.
 
 **How the residual risk is judged.** The affected code paths are not
 reachable from the service. The container runs as a fixed non-root user
@@ -552,20 +563,23 @@ project's control**.
 **How the gate deals with it.** The container scan is split into two policies,
 as described in `docs/CI_CD_GUIDE.md` §7.1. The operating-system scan fails
 on every critical or high advisory **that has a published fix**, so the
-residual set cannot be ignored into permanence: the moment Debian publishes a
-fix, the advisory stops being unfixed, the scan starts reporting it and the
-build fails until the image picks the patch up. The application-package scan
-applies the strictest policy and is unaffected by the inherited set. No
-ignore file is used anywhere.
+residual set cannot be ignored into permanence: when either distribution
+publishes a fix, the scan starts reporting it and the build fails until the
+image picks the patch up. The application-package scan applies the strictest
+policy and is unaffected by the inherited set. No ignore file is used
+anywhere.
 
 **What this limitation is.** It is an accurate statement that the deployed
 backend image is not free of known-high upstream advisories. The image is
 **not** claimed to be free of them, and the platform is **not** claimed to be
 suitable for a production deployment that treats the container as a hardened
-artefact. The frontend image, which is based on `nginx:alpine`, reports **zero**
-findings at every severity.
+artefact. The frontend base image previously carried six fixable HIGH
+`libxml2` advisories. Its runtime now applies Alpine's published package
+updates; the local package check confirmed `libxml2` moved from `2.13.9-r3`
+to `2.13.9-r5`. The remote Trivy scan remains the check for the complete
+frontend image.
 
-### 4.12 The Runner Repairs a Set of Lifecycle Races, and the Control Endpoint Is Still Synchronous
+### 4.12 Runner Lifecycle Races and Bounded Control Execution
 
 The runner now holds six lifecycle properties that it did not hold before:
 a stop is final (no tick starts behind the back of a stop), a start always
@@ -596,21 +610,18 @@ What the repair does **not** change:
   step batch is refused for the same reason: a loop that is still ticking
   would interleave with the batch, and the clock would advance by more
   ticks than were asked for.
-- **A detached plant leaves its thread behind.** `SimulationRuntime.drop()`
-  and `shutdown()` detach the runner even when its thread outlived the
-  timeout, because the detach is the operator's wish and the thread is a
-  daemon that ends as soon as the tick it is in has finished. The anomaly
-  is written to the log at `ERROR` level rather than swallowed, and the
-  runtime no longer tracks that thread afterwards.
-- **The control endpoint executes a step synchronously.** `POST
-  /simulation/control` runs the tick batch on the event loop thread, so a
-  batch of 1000 ticks occupies the loop for roughly 3 s on the reference
-  plant. That is why `MAX_STEP_TICKS` is 1000 (10 s of simulated time at the
-  100 Hz tick rate); a longer fast-forward belongs to the headless runner.
-  The batch is deliberately *not* moved to a worker thread: running it
-  concurrently would let a `START` interleave with it and break the
-  guarantee that a step advances the clock by exactly the requested number
-  of ticks.
+- **A timed-out runner keeps its plant attached.** `SimulationRuntime.drop()`
+  and `attach_plant()` refuse to detach or replace a plant while its
+  execution thread remains active. `shutdown()` logs the failure and leaves
+  the plant attached. This avoids letting a live thread advance a different
+  plant through the runtime's engine resolver.
+- **Control actions run outside the event loop.** `POST /simulation/control`
+  dispatches the bounded action to a worker thread, keeping the async event
+  loop responsive. Runtime control operations are serialized so a `START`
+  cannot interleave with a `STEP`; if a request is cancelled, the endpoint
+  waits for the worker and records its outcome before propagating
+  cancellation. `MAX_STEP_TICKS` remains 1000 to bound per-command work and
+  operator wait time; longer fast-forwards belong to the headless runner.
 - **The tick count is bounded, not unlimited.** A tick count of zero, a
   negative count or a count above `MAX_STEP_TICKS` is refused with HTTP 400
   and recorded in the operator-action journal as `REJECTED` /

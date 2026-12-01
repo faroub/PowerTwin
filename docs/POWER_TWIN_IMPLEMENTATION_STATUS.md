@@ -57,7 +57,7 @@ the pipeline** and is backed by a test, not only by a document.
 | Formatting | `ruff format --check backend plugins tests scripts deployment` | — | Job fails |
 | Linting | `ruff check backend plugins tests scripts deployment`, rule set pinned in `ruff.toml` and `backend/pyproject.toml`, one declared style for the whole repository | `tests/test_tool_configuration.py` | Job fails |
 | Type checking | `mypy --config-file backend/pyproject.toml backend plugins scripts` (`strict = true`) | — | Job fails |
-| Unit and integration tests | `pytest` with unraisable exceptions promoted to errors | The suite itself (894 tests in 46 files) | Job fails |
+| Unit and integration tests | `pytest` with unraisable exceptions promoted to errors | The suite itself (996 tests in 48 files) | Job fails |
 | Backend coverage policy | `scripts/check_coverage.py coverage.json` | `tests/test_ci_scripts.py` | Job fails |
 | Frontend coverage policy | `frontend/vite.config.ts` thresholds, applied by `npm run test:coverage` | The Vitest suite (220 tests in 11 files) | Job fails |
 | Frontend type checking | `npm run lint` (`tsc --noEmit`), covering `src/`, `e2e/` and `playwright.config.ts` | — | Job fails |
@@ -70,7 +70,7 @@ the pipeline** and is backed by a test, not only by a document.
 | Determinism and drift | `scripts/endurance_campaign.py` — two runs, one seed, compared fingerprints | `tests/test_ci_scripts.py` | Nightly job fails |
 | Dependency audit | `pip-audit` and `npm audit --audit-level=high` | — | Job fails |
 | Container and secret scanning | Trivy (both deployed images, split into an operating-system policy that requires a published fix and an application-package policy that requires none), TruffleHog, CodeQL | — | Job fails |
-| Deployed image hygiene | Multi-stage build, digest-pinned base images, `apt-get upgrade`, no build toolchain and no package installer in the runtime layer | `tests/test_deployment_images.py` | Job fails before the image is published |
+| Deployed image hygiene | Multi-stage build, digest-pinned base images, `apt-get upgrade` for Debian and `apk upgrade --no-cache` for Alpine, no build toolchain and no backend package installer in the runtime layer. Live OS repositories mean package versions can vary between builds; byte-for-byte reproducibility at that layer is not guaranteed (see `docs/POWER_TWIN_KNOWN_LIMITATIONS.md`). | `tests/test_deployment_images.py` | Job fails before the image is published |
 | Dependency lock fidelity | `scripts/check_dependency_lock.py` compares the lock with the declared ranges | `tests/test_ci_scripts.py` | Job fails |
 | Deployed dependency set | `scripts/verify_locked_environment.py` in strict mode inside the container build; in the default mode in the pipeline | `tests/test_ci_scripts.py` | The image does not build, or the job fails |
 | Container smoke test | The built image is started, its own health probe is awaited and the `SIMULATION_ONLY` invariant of the running service is asserted | — | Job fails |
@@ -263,7 +263,7 @@ the default applied. A count of zero, a negative count or a count above
 `MAX_STEP_TICKS` (1000, i.e. 10 s of simulated time at the 100 Hz tick
 rate) is **refused** with HTTP 400 and recorded in the operator-action
 journal as `REJECTED` / `INVALID_STEP_COUNT`; it is not corrected into a
-different command. The bound keeps a synchronous control command within a
+different command. The bound keeps a worker-thread control command within a
 duration an operator can wait for, and the reasons it exists are recorded in
 `docs/POWER_TWIN_KNOWN_LIMITATIONS.md` §4.12.
 

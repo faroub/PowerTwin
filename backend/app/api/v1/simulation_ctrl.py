@@ -65,12 +65,14 @@ The response contract is unchanged; a situation that the contract already
 describes now has one more cause.
 """
 
+import asyncio
 import logging
 from enum import StrEnum
 from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import AliasChoices, BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.core.audit_sequence import (
     AuditPhase,
@@ -262,21 +264,30 @@ async def dispatch_simulation_control(
 
     # 4. Execute the action on the engine.
     sequence.mark_executed()
+    execution_task = asyncio.create_task(
+        run_in_threadpool(
+            _execute_control_action,
+            runtime,
+            act,
+            payload,
+            validated_speed_factor,
+        )
+    )
+    request_cancelled = False
     try:
-        if act == SimulationActionEnum.START:
-            runtime.start()
-        elif act == SimulationActionEnum.PAUSE:
-            runtime.pause()
-        elif act == SimulationActionEnum.RESUME:
-            runtime.resume()
-        elif act == SimulationActionEnum.STOP:
-            runtime.stop()
-        elif act == SimulationActionEnum.STEP:
-            runtime.step(payload.steps if payload.steps is not None else 1)
-        elif act == SimulationActionEnum.RESET:
-            runtime.reset()
-        elif act == SimulationActionEnum.SET_SPEED:
-            runtime.set_speed_factor(validated_speed_factor)
+        while not execution_task.done():
+            try:
+                await asyncio.shield(execution_task)
+            except asyncio.CancelledError as err:
+                if execution_task.cancelled():
+                    raise RuntimeError(
+                        "Simulation control worker was cancelled unexpectedly."
+                    ) from err
+                request_cancelled = True
+        try:
+            execution_task.result()
+        except asyncio.CancelledError as err:
+            raise RuntimeError("Simulation control worker was cancelled unexpectedly.") from err
     except SimulationError as err:
         # The engine refused or failed the command. That is an outcome, and
         # it is recorded like one.
@@ -285,12 +296,37 @@ async def dispatch_simulation_control(
             reason="ENGINE_ERROR",
             details={"error": str(err)},
         )
+        if request_cancelled:
+            raise asyncio.CancelledError from err
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "action": act.value,
                 "status": "EXECUTION_FAILED",
                 "message": f"Action '{act.value}' could not be executed: {err}",
+                "audit": state.model_dump(mode="json"),
+            },
+            headers={AUDIT_STATUS_HEADER: state.status.value},
+        ) from err
+    except Exception as err:
+        logger.exception(
+            "Unexpected simulation control failure for %s (correlation_id=%s)",
+            act.value,
+            sequence.correlation_id,
+        )
+        state = sequence.record_result(
+            outcome="FAILURE",
+            reason="UNEXPECTED_ERROR",
+            details={"error": str(err)},
+        )
+        if request_cancelled:
+            raise asyncio.CancelledError from err
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "action": act.value,
+                "status": "EXECUTION_FAILED",
+                "message": f"Action '{act.value}' failed unexpectedly: {err}",
                 "audit": state.model_dump(mode="json"),
             },
             headers={AUDIT_STATUS_HEADER: state.status.value},
@@ -306,6 +342,9 @@ async def dispatch_simulation_control(
         details={"engine_state": engine_state_str},
     )
     response.headers[AUDIT_STATUS_HEADER] = state.status.value
+
+    if request_cancelled:
+        raise asyncio.CancelledError
 
     if state.status is AuditWriteStatus.FAILED:
         return SimulationControlResponse(
@@ -335,6 +374,31 @@ def _control_target(runtime: SimulationRuntime) -> str:
     """Return the plant the control action is aimed at."""
     plant = runtime.active_plant
     return plant.topology_config.plant_id if plant is not None else "NO_PLANT"
+
+
+def _execute_control_action(
+    runtime: SimulationRuntime,
+    action: SimulationActionEnum,
+    payload: SimulationControlRequest,
+    validated_speed_factor: float,
+) -> None:
+    """Run one already-audited control action outside the async event loop."""
+    if action == SimulationActionEnum.START:
+        runtime.start()
+    elif action == SimulationActionEnum.PAUSE:
+        runtime.pause()
+    elif action == SimulationActionEnum.RESUME:
+        runtime.resume()
+    elif action == SimulationActionEnum.STOP:
+        runtime.stop()
+    elif action == SimulationActionEnum.STEP:
+        runtime.step(payload.steps if payload.steps is not None else 1)
+    elif action == SimulationActionEnum.RESET:
+        runtime.reset()
+    elif action == SimulationActionEnum.SET_SPEED:
+        runtime.set_speed_factor(validated_speed_factor)
+    else:
+        raise SimulationError(f"Unsupported simulation control action: {action}")
 
 
 def _validated_speed_factor(

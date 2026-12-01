@@ -1,8 +1,11 @@
 """Automated Unit & Multi-Vendor Compatibility Tests for WP11 Equipment Plugins."""
 
+import pytest
+
 from backend.app.controllers.ems import EnergyManagementSystem
 from backend.app.controllers.equipment_controller import BESSEquipmentController
 from backend.app.controllers.ppc import PowerPlantController
+from backend.app.simulation.context import SimulationContext
 from backend.app.simulation.manager import SimulationRunManager
 from backend.app.topology.factory import PlantTopologyFactory
 from backend.app.topology.schema import (
@@ -16,7 +19,11 @@ from backend.app.topology.schema import (
     SwitchgearTopologyConfig,
     TransformerTopologyConfig,
 )
-from plugins.registry import PluginRegistry
+from plugins.generic_battery import (
+    KEY_BATTERY_CMD_P_W_PREFIX,
+    KEY_BATTERY_DC_VOLTAGE_V,
+    GenericBatteryPlugin,
+)
 from plugins.vendor.catl_enerone import CATLEnerOneBatteryPlugin
 from plugins.vendor.sma_sunnycentral import SMASunnyCentralPCSPlugin
 from plugins.vendor.sungrow_sc5000 import SungrowSC5000PCSPlugin
@@ -88,14 +95,7 @@ def test_sungrow_sc5000_pcs_plugin_instantiation() -> None:
 def test_multi_vendor_plant_topology_without_modifying_core_engine() -> None:
     """Demonstrate that a second/third vendor implementation can be added and
     dispatched in a single plant topology without modifying the core engine."""
-    # 1. Register vendor plugins with PluginRegistry
-    registry = PluginRegistry()
-    registry.register_plugin_class(CATLEnerOneBatteryPlugin)
-    registry.register_plugin_class(TeslaMegapackBatteryPlugin)
-    registry.register_plugin_class(SMASunnyCentralPCSPlugin)
-    registry.register_plugin_class(SungrowSC5000PCSPlugin)
-
-    # 2. Construct Multi-Vendor Topology (CATL + Tesla Containers, SMA + Sungrow PCS Inverters)
+    # Construct Multi-Vendor Topology (CATL + Tesla Containers, SMA + Sungrow PCS Inverters)
     multi_vendor_config = PlantTopologyConfig(
         plant_id="MULTI_VENDOR_PLANT_01",
         name="Multi-Vendor Demonstration BESS Plant",
@@ -143,8 +143,8 @@ def test_multi_vendor_plant_topology_without_modifying_core_engine() -> None:
         ),
     )
 
-    # 3. Build plant using PlantTopologyFactory without touching PPC or EMS!
-    factory = PlantTopologyFactory(plugin_registry=registry)
+    # Build through the default factory used by the application.
+    factory = PlantTopologyFactory()
     plant = factory.build_plant(multi_vendor_config)
 
     assert len(plant.battery_systems) == 2
@@ -153,6 +153,14 @@ def test_multi_vendor_plant_topology_without_modifying_core_engine() -> None:
     assert plant.battery_systems[1].get_state().metadata.manufacturer == "Tesla"
     assert plant.pcs_units[0].get_state().metadata.manufacturer == "SMA"
     assert plant.pcs_units[1].get_state().metadata.manufacturer == "Sungrow"
+    assert {
+        manifest.plugin_id for manifest in factory.plugin_registry.get_registered_manifests()
+    } >= {
+        "CATL_EnerOne_v1",
+        "Tesla_Megapack_v1",
+        "SMA_SunnyCentral_v1",
+        "Sungrow_SC5000_v1",
+    }
 
     # 4. Dispatch setpoint via unmodified EMS and PPC after Layer A Startup Sequence
     eq_ctrl = BESSEquipmentController()
@@ -181,3 +189,49 @@ def test_multi_vendor_plant_topology_without_modifying_core_engine() -> None:
     assert acc_p == 10_000_000.0
     assert plant.pcs_units[0].requested_p_w == 5_000_000.0
     assert plant.pcs_units[1].requested_p_w == 5_000_000.0
+
+
+@pytest.mark.parametrize(
+    "plugin_class",
+    [CATLEnerOneBatteryPlugin, TeslaMegapackBatteryPlugin],
+)
+def test_vendor_battery_voltage_telemetry_does_not_overwrite_its_power_command(
+    plugin_class: type[CATLEnerOneBatteryPlugin] | type[TeslaMegapackBatteryPlugin],
+) -> None:
+    """Each battery publishes voltage to telemetry without corrupting its command."""
+    equipment_id = "BATTERY_TEST_01"
+    plugin = plugin_class(equipment_id)
+    plugin.initialize({})
+    engine = SimulationRunManager()
+    command_key = f"{KEY_BATTERY_CMD_P_W_PREFIX}{equipment_id}"
+    engine.shared_state[command_key] = 123_456.0
+
+    plugin.step_plugin(engine.context, delta_t_s=0.01)
+
+    assert engine.shared_state[command_key] == 123_456.0
+    assert (
+        engine.shared_state[f"{KEY_BATTERY_DC_VOLTAGE_V}_{equipment_id}"]
+        == plugin.physical_model.voltage_v
+    )
+
+
+def test_plugin_fault_event_reports_disabled_not_safe_parked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generic fault handling must not claim an unimplemented safe-park action."""
+    plugin = GenericBatteryPlugin("FAULT_TEST_01")
+    plugin.initialize({})
+    engine = SimulationRunManager()
+
+    def fail_step(ctx: SimulationContext, delta_t_s: float) -> None:
+        raise RuntimeError("controlled plugin failure")
+
+    monkeypatch.setattr(plugin, "step_plugin", fail_step)
+    with pytest.raises(RuntimeError, match="controlled plugin failure"):
+        plugin.execute(engine.context)
+
+    event = engine.events.published_history[-1]
+    assert event.name == "PLUGIN_FAULTED"
+    assert event.payload["action"] == "PLUGIN_DISABLED"
+    assert plugin.enabled is False
+    assert plugin.health_status.value == "FAULTED"

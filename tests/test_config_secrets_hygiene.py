@@ -10,6 +10,7 @@ import pathlib
 
 import pytest
 
+from backend.app.core import safety
 from backend.app.core.audit import AuditLog
 from backend.app.core.config import Settings
 from backend.app.core.config_audit import ConfigChangeAuditLog
@@ -251,8 +252,9 @@ def test_blank_postgres_password_falls_back_to_random(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test an exported-but-empty POSTGRES_PASSWORD is not used as the credential."""
+    monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("POSTGRES_PASSWORD", "")
-    settings = Settings()
+    settings = Settings(_env_file=None)
     assert settings.POSTGRES_PASSWORD != ""
     assert len(settings.POSTGRES_PASSWORD) >= 32
 
@@ -261,23 +263,82 @@ def test_whitespace_postgres_password_falls_back_to_random(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test a whitespace-only POSTGRES_PASSWORD is not used as the credential."""
+    monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("POSTGRES_PASSWORD", "   ")
-    settings = Settings()
+    settings = Settings(_env_file=None)
     assert settings.POSTGRES_PASSWORD.strip() != ""
 
 
 def test_configured_postgres_password_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test an explicitly configured POSTGRES_PASSWORD is honoured."""
+    monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("POSTGRES_PASSWORD", "a-strong-test-password-value")
-    settings = Settings()
+    settings = Settings(_env_file=None)
     assert settings.POSTGRES_PASSWORD == "a-strong-test-password-value"
+
+
+def test_production_dotenv_does_not_replace_blank_secrets_with_random_values(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolved production settings must keep blank secrets for startup rejection."""
+    env_file = tmp_path / "production.env"
+    env_file.write_text(
+        "ENVIRONMENT=production\nJWT_SECRET_KEY=\nPOSTGRES_PASSWORD=\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
+
+    settings = Settings(_env_file=env_file)
+
+    assert settings.ENVIRONMENT == "production"
+    assert settings.JWT_SECRET_KEY == ""
+    assert settings.POSTGRES_PASSWORD == ""
+    monkeypatch.setattr(safety, "settings", settings)
+
+    with pytest.raises(RuntimeError, match="JWT signing secret"):
+        safety.validate_safety_invariants()
+
+    settings.JWT_SECRET_KEY = "a" * safety.JWT_SECRET_MIN_BYTES
+    with pytest.raises(RuntimeError, match="database password"):
+        safety.validate_safety_invariants()
+
+
+def test_production_environment_variables_do_not_replace_blank_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production process variables must not cause ephemeral secrets to be generated."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("JWT_SECRET_KEY", "")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.JWT_SECRET_KEY == ""
+    assert settings.POSTGRES_PASSWORD == ""
+
+
+def test_production_kwargs_do_not_replace_blank_secrets_with_random_values() -> None:
+    """Explicit production settings use the resolved environment for secret defaults."""
+    settings = Settings(
+        _env_file=None,
+        ENVIRONMENT="production",
+        JWT_SECRET_KEY="",
+        POSTGRES_PASSWORD="",
+    )
+
+    assert settings.JWT_SECRET_KEY == ""
+    assert settings.POSTGRES_PASSWORD == ""
 
 
 def test_redacted_database_url_never_contains_the_password(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Test the redacted connection URL never carries the real credential."""
+    monkeypatch.setenv("ENVIRONMENT", "testing")
     monkeypatch.setenv("POSTGRES_PASSWORD", "a-strong-test-password-value")
-    settings = Settings()
+    settings = Settings(_env_file=None)
     assert "a-strong-test-password-value" not in settings.REDACTED_DATABASE_URL
     assert REDACTED_PLACEHOLDER in settings.REDACTED_DATABASE_URL

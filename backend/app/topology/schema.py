@@ -1,8 +1,9 @@
 """Declarative Pydantic Schemas for Configuration-Driven Plant Topology."""
 
+import math
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class IllustrativeConfigModel(BaseModel):
@@ -22,6 +23,8 @@ class IllustrativeConfigModel(BaseModel):
     plant factory populates from the configuration.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     illustrative: bool = Field(
         default=True,
         description=(
@@ -31,6 +34,14 @@ class IllustrativeConfigModel(BaseModel):
             "that was validated against a datasheet or a test campaign."
         ),
     )
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def reject_non_finite_numbers(cls, value: Any) -> Any:
+        """Reject NaN and infinity before they can enter simulation models."""
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("configuration numeric values must be finite")
+        return value
 
 
 class BatteryParameterOverride(IllustrativeConfigModel):
@@ -47,37 +58,36 @@ class BatteryParameterOverride(IllustrativeConfigModel):
     value". A field that is present and null is not the same thing, and is
     refused by the schema.
 
-    The model forbids unknown keys. The rest of the topology schema follows
-    Pydantic's default of ignoring them, which is how a misspelled key
-    disappears without a word; this model is new, so there is no
-    back-compatibility to protect, and a calibration that silently drops a
-    parameter would be worse than one that refuses to load.
+    All topology models forbid unknown keys so misspelled parameters fail at
+    the configuration boundary instead of disappearing silently.
     """
-
-    model_config = ConfigDict(extra="forbid")
 
     ocv_intercept: float | None = Field(
         default=None,
+        gt=0.0,
         description="Open-circuit voltage at zero SoC, as a fraction of the nominal voltage.",
     )
     ocv_slope: float | None = Field(
         default=None,
+        ge=0.0,
         description=(
             "Open-circuit voltage rise across the whole SoC range, as a fraction "
             "of the nominal voltage."
         ),
     )
     internal_resistance_ohm: float | None = Field(
-        default=None, description="Series internal resistance in ohms."
+        default=None, gt=0.0, description="Series internal resistance in ohms."
     )
     cooling_coefficient_per_s: float | None = Field(
-        default=None, description="Lumped cooling rate toward the ambient reference, per second."
+        default=None,
+        ge=0.0,
+        description="Lumped cooling rate toward the ambient reference, per second.",
     )
     thermal_mass_j_per_c: float | None = Field(
-        default=None, description="Lumped container thermal mass in J/degC."
+        default=None, gt=0.0, description="Lumped container thermal mass in J/degC."
     )
     aux_power_w: float | None = Field(
-        default=None, description="Continuous auxiliary container load in Watts."
+        default=None, ge=0.0, description="Continuous auxiliary container load in Watts."
     )
     calibration_source: str | None = Field(
         default=None,
@@ -98,10 +108,10 @@ class ContainerConfig(IllustrativeConfigModel):
     container_id: str = Field(description="Unique container ID e.g. 'CONTAINER_01'")
     plugin_id: str = Field(default="generic_battery_v1")
     vendor: str = Field(default="Generic Vendor")
-    capacity_wh: float = Field(description="Nominal container energy capacity in Wh")
-    nominal_voltage_v: float = Field(default=1000.0, description="Nominal DC voltage in V")
-    racks_count: int = Field(default=16, description="Racks per container")
-    initial_soc_pct: float = Field(default=50.0)
+    capacity_wh: float = Field(gt=0.0, description="Nominal container energy capacity in Wh")
+    nominal_voltage_v: float = Field(default=1000.0, gt=0.0, description="Nominal DC voltage in V")
+    racks_count: int = Field(default=16, ge=1, description="Racks per container")
+    initial_soc_pct: float = Field(default=50.0, ge=0.0, le=100.0)
     battery_parameters: BatteryParameterOverride | None = Field(
         default=None,
         description=(
@@ -138,28 +148,37 @@ class PCSUnitConfig(IllustrativeConfigModel):
     pcs_id: str = Field(description="Unique PCS ID e.g. 'PCS_01'")
     plugin_id: str = Field(default="generic_pcs_v1")
     vendor: str = Field(default="Generic Inverter Vendor")
-    rated_active_power_w: float = Field(description="Rated active power (+W = Discharge)")
-    rated_apparent_power_va: float = Field(description="Max apparent power S_max")
-    ac_voltage_v: float = Field(default=690.0, description="AC nominal terminal voltage")
-    dc_voltage_min_v: float = Field(default=800.0)
-    dc_voltage_max_v: float = Field(default=1200.0)
+    rated_active_power_w: float = Field(gt=0.0, description="Rated active power (+W = Discharge)")
+    rated_apparent_power_va: float = Field(gt=0.0, description="Max apparent power S_max")
+    ac_voltage_v: float = Field(default=690.0, gt=0.0, description="AC nominal terminal voltage")
+    dc_voltage_min_v: float = Field(default=800.0, gt=0.0)
+    dc_voltage_max_v: float = Field(default=1200.0, gt=0.0)
+
+    @model_validator(mode="after")
+    def validate_ratings(self) -> "PCSUnitConfig":
+        """Require a physically consistent DC range and apparent rating."""
+        if self.dc_voltage_min_v >= self.dc_voltage_max_v:
+            raise ValueError("dc_voltage_min_v must be less than dc_voltage_max_v")
+        if self.rated_apparent_power_va < self.rated_active_power_w:
+            raise ValueError("rated_apparent_power_va must be at least rated_active_power_w")
+        return self
 
 
 class TransformerTopologyConfig(IllustrativeConfigModel):
     """Step-Up Transformer topology specification."""
 
     transformer_id: str = Field(default="XFRM_01")
-    rating_va: float = Field(description="Nominal apparent power rating in VA")
-    primary_voltage_v: float = Field(default=690.0)
-    secondary_voltage_v: float = Field(default=13800.0)
+    rating_va: float = Field(gt=0.0, description="Nominal apparent power rating in VA")
+    primary_voltage_v: float = Field(default=690.0, gt=0.0)
+    secondary_voltage_v: float = Field(default=13800.0, gt=0.0)
 
 
 class SwitchgearTopologyConfig(IllustrativeConfigModel):
     """MV Switchgear topology specification."""
 
     switchgear_id: str = Field(default="SWG_01")
-    rated_voltage_v: float = Field(default=13800.0)
-    rated_current_a: float = Field(default=2000.0)
+    rated_voltage_v: float = Field(default=13800.0, gt=0.0)
+    rated_current_a: float = Field(default=2000.0, gt=0.0)
 
 
 class AuxiliaryTopologyConfig(IllustrativeConfigModel):
@@ -167,23 +186,23 @@ class AuxiliaryTopologyConfig(IllustrativeConfigModel):
 
     aux_id: str = Field(default="AUX_01")
     plugin_id: str = Field(default="dummy_auxiliary_v1")
-    aux_base_power_w: float = Field(default=10000.0)
+    aux_base_power_w: float = Field(default=10000.0, ge=0.0)
 
 
 class MeterTopologyConfig(IllustrativeConfigModel):
     """Power Meter topology specification."""
 
     meter_id: str = Field(default="METER_01")
-    nominal_voltage_v: float = Field(default=13800.0)
+    nominal_voltage_v: float = Field(default=13800.0, gt=0.0)
 
 
 class POITopologyConfig(IllustrativeConfigModel):
     """Point of Interconnection (POI) topology specification."""
 
     poi_id: str = Field(default="POI_METER_01")
-    nominal_voltage_v: float = Field(default=13800.0)
-    max_export_power_w: float = Field(description="Max export power limit (+W)")
-    max_import_power_w: float = Field(description="Max import power limit (-W)")
+    nominal_voltage_v: float = Field(default=13800.0, gt=0.0)
+    max_export_power_w: float = Field(ge=0.0, description="Max export power limit (+W)")
+    max_import_power_w: float = Field(ge=0.0, description="Max import power limit (-W)")
 
 
 class GridTopologyConfig(IllustrativeConfigModel):
@@ -191,9 +210,11 @@ class GridTopologyConfig(IllustrativeConfigModel):
 
     grid_id: str = Field(default="GRID_MODEL_01")
     plugin_id: str = Field(default="dummy_grid_v1")
-    nominal_frequency_hz: float = Field(default=50.0, description="Grid frequency (50 Hz or 60 Hz)")
-    nominal_voltage_v: float = Field(default=13800.0)
-    short_circuit_mva: float = Field(default=500.0)
+    nominal_frequency_hz: float = Field(
+        default=50.0, gt=0.0, description="Grid frequency (50 Hz or 60 Hz)"
+    )
+    nominal_voltage_v: float = Field(default=13800.0, gt=0.0)
+    short_circuit_mva: float = Field(default=500.0, gt=0.0)
 
 
 class EquipmentControllerTopologyConfig(IllustrativeConfigModel):
@@ -207,8 +228,17 @@ class PPCTopologyConfig(IllustrativeConfigModel):
     """Layer B PPC configuration."""
 
     ppc_id: str = Field(default="PPC_01")
-    plant_rated_active_power_w: float = Field(description="Max plant active power")
-    plant_rated_apparent_power_va: float = Field(description="Max plant apparent power")
+    plant_rated_active_power_w: float = Field(gt=0.0, description="Max plant active power")
+    plant_rated_apparent_power_va: float = Field(gt=0.0, description="Max plant apparent power")
+
+    @model_validator(mode="after")
+    def validate_ratings(self) -> "PPCTopologyConfig":
+        """The plant apparent-power limit cannot be below its active-power limit."""
+        if self.plant_rated_apparent_power_va < self.plant_rated_active_power_w:
+            raise ValueError(
+                "plant_rated_apparent_power_va must be at least plant_rated_active_power_w"
+            )
+        return self
 
 
 class EMSTopologyConfig(IllustrativeConfigModel):
@@ -216,7 +246,7 @@ class EMSTopologyConfig(IllustrativeConfigModel):
 
     ems_id: str = Field(default="EMS_01")
     mode: str = Field(default="MANUAL_DISPATCH")
-    target_soc_pct: float = Field(default=50.0)
+    target_soc_pct: float = Field(default=50.0, ge=0.0, le=100.0)
 
 
 class GridServiceTopologyConfig(IllustrativeConfigModel):
@@ -231,8 +261,8 @@ class PlantTopologyConfig(IllustrativeConfigModel):
 
     plant_id: str = Field(default="POWER_TWIN_PLANT_01")
     name: str = Field(default="PowerTwin Reference BESS Plant")
-    rated_power_w: float = Field(description="Plant rated active power (W)")
-    rated_energy_wh: float = Field(description="Plant rated energy capacity (Wh)")
+    rated_power_w: float = Field(gt=0.0, description="Plant rated active power (W)")
+    rated_energy_wh: float = Field(gt=0.0, description="Plant rated energy capacity (Wh)")
     containers: list[ContainerConfig]
     pcs_units: list[PCSUnitConfig]
     transformers: list[TransformerTopologyConfig]

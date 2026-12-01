@@ -68,6 +68,7 @@ class SimulationRuntime:
         self.runner: SimulationRunner | None = None
         self.fault_engine: Any = None
         self._lock = threading.RLock()
+        self._control_lock = threading.RLock()
 
     @property
     def is_attached(self) -> bool:
@@ -94,63 +95,73 @@ class SimulationRuntime:
         starts it. The plant, engine, runner and fault engine stay with the
         runtime for its whole lifetime.
         """
-        with self._lock:
-            self._stop_runner()
+        with self._control_lock:
+            with self._lock:
+                if not self._stop_runner():
+                    raise SimulationError(
+                        "Cannot replace the plant while its simulation thread is still active."
+                    )
 
-            self.active_plant = plant
-            self.engine = plant.simulation_engine
-            self.runner = SimulationRunner(self.engine, plant, runtime=self)
-            return self
+                self.active_plant = plant
+                self.engine = plant.simulation_engine
+                self.runner = SimulationRunner(self.engine, plant, runtime=self)
+                return self
 
     def drop(self) -> SimulationRuntime:
         """Detach the plant, engine and runner."""
-        with self._lock:
-            self._stop_runner()
-            self.engine = None
-            self.active_plant = None
-            return self
+        with self._control_lock:
+            with self._lock:
+                if not self._stop_runner():
+                    raise SimulationError(
+                        "Cannot detach the plant while its simulation thread is still active."
+                    )
+                self.engine = None
+                self.active_plant = None
+                return self
 
     def shutdown(self) -> None:
         """Stop the run loop and release every plugin registered on the plant."""
-        with self._lock:
-            self._stop_runner()
-            self.engine = None
-            if self.active_plant is not None and hasattr(self.active_plant, "plugin_registry"):
-                try:
-                    self.active_plant.plugin_registry.shutdown_all()
-                except Exception as err:
-                    logger.warning("Could not shut down the plugin registry: %s", err)
-            self.active_plant = None
+        with self._control_lock:
+            with self._lock:
+                if not self._stop_runner():
+                    logger.error(
+                        "Simulation runtime shutdown left the plant attached because its "
+                        "execution thread is still active."
+                    )
+                    return
+                self.engine = None
+                if self.active_plant is not None and hasattr(self.active_plant, "plugin_registry"):
+                    try:
+                        self.active_plant.plugin_registry.shutdown_all()
+                    except Exception as err:
+                        logger.warning("Could not shut down the plugin registry: %s", err)
+                self.active_plant = None
 
-    def _stop_runner(self) -> None:
+    def _stop_runner(self) -> bool:
         """Stop the execution thread without touching the plant or engine.
 
-        The answer of the runner is handled explicitly: a thread that
-        outlived the timeout is reported as an anomaly rather than discarded.
-        The runner is detached anyway — this is the teardown path, and the
-        leftover thread is a daemon that ends as soon as the tick it is in
-        has finished.
+        A runner that failed to stop remains attached. Replacing or detaching
+        its engine while its thread is alive could make that thread advance a
+        different plant through the runtime's engine resolver.
         """
         if self.runner is not None:
             runner = self.runner
             try:
                 stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
             except Exception:
-                # The teardown continues: the plant is detached either way.
-                # The failure is recorded with its traceback rather than
-                # swallowed, because a runner that could not be stopped is an
-                # anomaly the operator has to see.
                 logger.exception("Could not stop the simulation runner")
+                return False
             else:
                 if not stopped:
                     logger.error(
-                        "The simulation execution thread did not stop within %.1f s; it is "
-                        "still finishing the tick it is in. The runner is detached anyway: "
-                        "the thread ends as soon as that tick is done.",
+                        "The simulation execution thread did not stop within %.1f s; "
+                        "the plant remains attached.",
                         RUNNER_STOP_TIMEOUT_S,
                     )
+                    return False
             self.runner = None
         self.fault_engine = None
+        return True
 
     # ------------------------------------------------------------------ #
     # Simulation lifecycle (delegated to the runner when attached).
@@ -158,27 +169,30 @@ class SimulationRuntime:
 
     def start(self) -> None:
         """Start the continuous, paced execution loop for the active plant."""
-        with self._lock:
-            runner = self.runner
-        if runner is None:
-            raise SimulationError("No runner attached; a plant must be attached before start.")
-        runner.start()
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+            if runner is None:
+                raise SimulationError("No runner attached; a plant must be attached before start.")
+            runner.start()
 
     def pause(self) -> None:
         """Freeze the execution loop at the current tick boundary."""
-        with self._lock:
-            runner = self.runner
-        if runner is None:
-            return
-        runner.pause()
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+            if runner is None:
+                return
+            runner.pause()
 
     def resume(self) -> None:
         """Resume the execution loop from the paused tick."""
-        with self._lock:
-            runner = self.runner
-        if runner is None:
-            return
-        runner.resume()
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+            if runner is None:
+                return
+            runner.resume()
 
     def stop(self) -> None:
         """Stop the execution loop at the current tick boundary.
@@ -193,30 +207,27 @@ class SimulationRuntime:
                 the timeout. The run is then **not** stopped, and the caller
                 must not treat it as a completed stop.
         """
-        with self._lock:
-            runner = self.runner
-        if runner is None:
-            return
-        stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
-        if not stopped:
-            logger.error(
-                "The simulation execution thread did not stop within %.1f s; the run is not "
-                "stopped and its thread is still alive.",
-                RUNNER_STOP_TIMEOUT_S,
-            )
-            raise SimulationError(
-                "The simulation execution thread did not stop within "
-                f"{RUNNER_STOP_TIMEOUT_S:.0f} s. The run is not stopped: its thread is still "
-                "alive."
-            )
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+            if runner is None:
+                return
+            stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
+            if not stopped:
+                logger.error(
+                    "The simulation execution thread did not stop within %.1f s; the run is not "
+                    "stopped and its thread is still alive.",
+                    RUNNER_STOP_TIMEOUT_S,
+                )
+                raise SimulationError(
+                    "The simulation execution thread did not stop within "
+                    f"{RUNNER_STOP_TIMEOUT_S:.0f} s. The run is not stopped: its thread is still "
+                    "alive."
+                )
 
     def single_step(self) -> list[str]:
         """Execute exactly one simulation tick and return the executed tasks."""
-        with self._lock:
-            runner = self.runner
-        if runner is None:
-            raise SimulationError("No runner attached; a plant must be attached before step.")
-        return runner.single_step()
+        return self.step(1)
 
     def step(self, num_ticks: int = 1) -> list[str]:
         """Execute num_ticks ticks immediately (non-blocking for the caller).
@@ -232,46 +243,50 @@ class SimulationRuntime:
                 still ticking would interleave with the batch, and the clock
                 would advance by more than ``num_ticks`` ticks.
         """
-        with self._lock:
-            engine = self.engine
-        if engine is None:
-            raise SimulationError("No engine attached; a plant must be attached before step.")
-        # Stop the continuous loop thread before a direct batch so the tick
-        # boundary stays deterministic outside of the run loop.
-        if self.runner is not None and (self.runner.is_running or self.runner.is_thread_alive):
-            stopped = self.runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
-            if not stopped:
-                logger.error(
-                    "The simulation execution thread did not stop within %.1f s; the step "
-                    "batch is refused because the loop would have interleaved with it.",
-                    RUNNER_STOP_TIMEOUT_S,
-                )
-                raise SimulationError(
-                    "The simulation execution thread did not stop within "
-                    f"{RUNNER_STOP_TIMEOUT_S:.0f} s, so the step batch was refused: the loop "
-                    "would have interleaved with it."
-                )
-        return engine.step(num_ticks) or []
+        with self._control_lock:
+            with self._lock:
+                engine = self.engine
+                runner = self.runner
+            if engine is None:
+                raise SimulationError("No engine attached; a plant must be attached before step.")
+            # Stop the continuous loop thread before a direct batch so the tick
+            # boundary stays deterministic outside of the run loop.
+            if runner is not None and (runner.is_running or runner.is_thread_alive):
+                stopped = runner.stop_with_timeout(timeout_s=RUNNER_STOP_TIMEOUT_S)
+                if not stopped:
+                    logger.error(
+                        "The simulation execution thread did not stop within %.1f s; the step "
+                        "batch is refused because the loop would have interleaved with it.",
+                        RUNNER_STOP_TIMEOUT_S,
+                    )
+                    raise SimulationError(
+                        "The simulation execution thread did not stop within "
+                        f"{RUNNER_STOP_TIMEOUT_S:.0f} s, so the step batch was refused: the loop "
+                        "would have interleaved with it."
+                    )
+            return engine.step(num_ticks) or []
 
     def set_speed_factor(self, multiplier: float) -> None:
         """Update simulation wall-clock speed pacing factor."""
-        with self._lock:
-            runner = self.runner
-            engine = self.engine
-        if runner is not None:
-            runner.set_speed_factor(multiplier)
-        if engine is not None:
-            engine.set_speed_factor(multiplier)
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+                engine = self.engine
+            if runner is not None:
+                runner.set_speed_factor(multiplier)
+            if engine is not None:
+                engine.set_speed_factor(multiplier)
 
     def reset(self) -> None:
         """Reset the engine to its initial conditions."""
-        with self._lock:
-            runner = self.runner
-            engine = self.engine
-        if runner is not None:
-            runner.reset()
-        if engine is not None:
-            engine.reset()
+        with self._control_lock:
+            with self._lock:
+                runner = self.runner
+                engine = self.engine
+            if runner is not None:
+                runner.reset()
+            elif engine is not None:
+                engine.reset()
 
     def create_snapshot(self) -> SimulationSnapshot:
         """Capture the engine state snapshot for the active plant."""
@@ -283,15 +298,18 @@ class SimulationRuntime:
 
     def restore_snapshot(self, snapshot: SimulationSnapshot) -> None:
         """Restore the engine state snapshot for the active plant."""
-        with self._lock:
-            engine = self.engine
-            runner = self.runner
-        if engine is None:
-            raise SimulationError("No engine attached; a plant must be attached before restore.")
-        engine.restore_snapshot(snapshot)
-        if runner is not None and runner.is_running:
-            # Snapshots are recorded on a paused engine; resume once restored.
-            runner.resume()
+        with self._control_lock:
+            with self._lock:
+                engine = self.engine
+                runner = self.runner
+            if engine is None:
+                raise SimulationError(
+                    "No engine attached; a plant must be attached before restore."
+                )
+            engine.restore_snapshot(snapshot)
+            if runner is not None and runner.is_running:
+                # Snapshots are recorded on a paused engine; resume once restored.
+                runner.resume()
 
     def launch_fault_engine(self, fault_engine: Any) -> None:
         """Attach a fault-injection engine to the runtime snapshot set."""

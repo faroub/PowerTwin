@@ -183,6 +183,10 @@ class TestBackendImage:
 class TestFrontendImage:
     """The frontend image is deployed exactly like the backend image."""
 
+    def test_the_runtime_stage_applies_available_operating_system_patches(self) -> None:
+        runtime = _runtime_stage(FRONTEND_DOCKERFILE)
+        assert "apk upgrade --no-cache" in runtime
+
     def test_every_base_image_is_pinned_by_digest(self) -> None:
         from_lines = [
             line

@@ -503,6 +503,7 @@ class _StuckRunner(SimulationRunner):
 
     def __init__(self, manager: SimulationRunManager) -> None:
         super().__init__(manager)
+        self.allow_stop = False
 
     @property
     def is_running(self) -> bool:
@@ -512,11 +513,11 @@ class _StuckRunner(SimulationRunner):
     @property
     def is_thread_alive(self) -> bool:
         """The execution thread is still finishing the tick it is in."""
-        return True
+        return not self.allow_stop
 
     def stop_with_timeout(self, timeout_s: float = 10.0) -> bool:
         """Report that the thread outlived the timeout."""
-        return False
+        return self.allow_stop
 
 
 def _runtime_with_plant() -> SimulationRuntime:
@@ -568,6 +569,8 @@ def test_the_status_reports_a_run_whose_thread_is_still_alive() -> None:
         assert "execution thread is still" in data["message"]
         assert runtime.is_running() is True
     finally:
+        if isinstance(runtime.runner, _StuckRunner):
+            runtime.runner.allow_stop = True
         runtime.drop()
 
 
@@ -590,7 +593,13 @@ def test_a_stop_that_does_not_finish_is_reported_instead_of_discarded() -> None:
 
         with pytest.raises(SimulationError):
             runtime.step(1)
+
+        with pytest.raises(SimulationError, match="still active"):
+            runtime.drop()
+        assert runtime.is_attached is True
     finally:
+        if isinstance(runtime.runner, _StuckRunner):
+            runtime.runner.allow_stop = True
         runtime.drop()
 
 
@@ -607,13 +616,17 @@ def test_a_stop_that_does_not_finish_answers_with_the_documented_failure(
     """
     token = _login(client, password)
     runtime = get_simulation_runtime(app=client.app)
+    original_runner = runtime.runner
     runtime.runner = _StuckRunner(runtime.engine)
 
-    res = client.post(
-        "/api/v1/simulation/control",
-        json={"action": "STOP"},
-        headers=_header(token),
-    )
+    try:
+        res = client.post(
+            "/api/v1/simulation/control",
+            json={"action": "STOP"},
+            headers=_header(token),
+        )
+    finally:
+        runtime.runner = original_runner
 
     assert res.status_code == 500
     detail = res.json()["detail"]

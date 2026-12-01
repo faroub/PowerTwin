@@ -1,5 +1,6 @@
 """Simulation Engine Configuration Model."""
 
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -32,7 +33,7 @@ def validate_speed_factor(value: float) -> float:
     A limit that exists at one boundary only is a limit a caller can walk
     around.
     """
-    if value < MIN_SPEED_FACTOR or value > MAX_SPEED_FACTOR:
+    if not math.isfinite(value) or value < MIN_SPEED_FACTOR or value > MAX_SPEED_FACTOR:
         raise ValueError(
             f"speed_factor must be between {MIN_SPEED_FACTOR} and {MAX_SPEED_FACTOR}, got: {value}"
         )

@@ -9,6 +9,10 @@ from plugins.dummy_grid import DummyGridPlugin
 from plugins.generic_battery import GenericBatteryPlugin
 from plugins.generic_pcs import GenericPCSPlugin
 from plugins.registry import PluginRegistry
+from plugins.vendor.catl_enerone import CATLEnerOneBatteryPlugin
+from plugins.vendor.sma_sunnycentral import SMASunnyCentralPCSPlugin
+from plugins.vendor.sungrow_sc5000 import SungrowSC5000PCSPlugin
+from plugins.vendor.tesla_megapack import TeslaMegapackBatteryPlugin
 from pydantic import BaseModel
 
 from backend.app.controllers.ems import EMSConfigModel, EnergyManagementSystem
@@ -80,12 +84,13 @@ class PlantTopologyFactory:
             GenericPCSPlugin,
             DummyGridPlugin,
             DummyAuxiliaryPlugin,
+            CATLEnerOneBatteryPlugin,
+            TeslaMegapackBatteryPlugin,
+            SMASunnyCentralPCSPlugin,
+            SungrowSC5000PCSPlugin,
         )
         for plugin_cls in plugins:
-            try:
-                self.plugin_registry.register_plugin_class(plugin_cls)
-            except Exception as err:
-                logger.debug("Plugin class '%s' already registered: %s", plugin_cls, err)
+            self.plugin_registry.register_plugin_class(plugin_cls)
 
     @classmethod
     def load_config_from_yaml(cls, yaml_filepath: str) -> PlantTopologyConfig:

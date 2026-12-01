@@ -31,7 +31,7 @@ PowerTwin enforces a comprehensive testing strategy combining unit tests, integr
 - Focuses on individual model equations, equivalent circuit calculations, Pydantic configuration schemas, and controller state machines.
 - Target: $>85\%$ line coverage across all backend modules.
 
-**Current state.** The suite is **894 tests in 46 files**, and the enforced
+**Current state.** The suite is **996 tests in 48 files**, and the enforced
 coverage policy (`scripts/check_coverage.py`) sets a per-domain floor of 80 %
 lines / 60 % branches globally, with tighter floors on the battery, PCS,
 controller, topology and plugin domains. The policy is enforced by the

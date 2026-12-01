@@ -86,6 +86,13 @@ def test_invalid_clock_step() -> None:
         SimulationClock(step_ns=-5)
 
 
+@pytest.mark.parametrize("speed_factor", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_simulation_speed_factor_is_rejected(speed_factor: float) -> None:
+    """Non-finite pacing must not bypass the configured speed limits."""
+    with pytest.raises(ValueError, match="speed_factor"):
+        SimulationConfiguration(speed_factor=speed_factor)
+
+
 def test_pause_and_resume() -> None:
     """Test pause and resume state transitions."""
     runner = SimulationRunManager()

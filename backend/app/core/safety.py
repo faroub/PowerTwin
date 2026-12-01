@@ -57,7 +57,8 @@ def _validate_token_secret() -> None:
     if settings.ENVIRONMENT not in ("production",):
         return
 
-    if not settings.JWT_SECRET_KEY or len(settings.JWT_SECRET_KEY) < JWT_SECRET_MIN_BYTES:
+    secret = settings.JWT_SECRET_KEY.strip()
+    if len(secret) < JWT_SECRET_MIN_BYTES:
         msg = (
             "SECURITY VIOLATION: The JWT signing secret must be at least "
             f"{JWT_SECRET_MIN_BYTES} characters; an empty secret can never "
@@ -72,7 +73,8 @@ def _validate_database_password() -> None:
     if settings.ENVIRONMENT not in ("production",):
         return
 
-    if not settings.POSTGRES_PASSWORD:
+    password = settings.POSTGRES_PASSWORD.strip()
+    if not password:
         msg = (
             "SECURITY VIOLATION: The database password must be at least "
             f"{POSTGRES_PASSWORD_MIN_BYTES} characters; a default or weak "
@@ -81,7 +83,7 @@ def _validate_database_password() -> None:
         logger.critical(msg)
         raise RuntimeError(msg)
 
-    if len(settings.POSTGRES_PASSWORD) < POSTGRES_PASSWORD_MIN_BYTES:
+    if len(password) < POSTGRES_PASSWORD_MIN_BYTES:
         msg = (
             "SECURITY VIOLATION: The database password must be at least "
             f"{POSTGRES_PASSWORD_MIN_BYTES} characters; a default or weak "

@@ -78,7 +78,7 @@ class BasePlugin(SimulationTask, ABC):
                 payload={
                     "plugin_id": self.manifest.plugin_id,
                     "error": str(e),
-                    "action": "PLUGIN_SAFE_PARKED",
+                    "action": "PLUGIN_DISABLED",
                 },
             )
             raise

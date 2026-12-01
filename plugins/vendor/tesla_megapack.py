@@ -18,6 +18,7 @@ from plugins.base import BasePlugin
 from plugins.generic_battery import (
     KEY_BATTERY_CMD_P_W,
     KEY_BATTERY_CMD_P_W_PREFIX,
+    KEY_BATTERY_DC_VOLTAGE_V,
     _read_setpoint,
 )
 from plugins.manifest import PluginCategory, PluginHealthStatus, PluginManifest
@@ -146,7 +147,7 @@ class TeslaMegapackBatteryPlugin(BasePlugin, BatterySystemInterface):
         ctx.shared_state["battery_soc_pct"] = self.physical_model.soc_pct
         ctx.shared_state["battery_voltage_v"] = self.physical_model.voltage_v
         ctx.shared_state["battery_current_a"] = self.physical_model.current_a
-        ctx.shared_state[f"{KEY_BATTERY_CMD_P_W_PREFIX}{self.physical_model.equipment_id}"] = (
+        ctx.shared_state[f"{KEY_BATTERY_DC_VOLTAGE_V}_{self.physical_model.equipment_id}"] = (
             self.physical_model.voltage_v
         )
 

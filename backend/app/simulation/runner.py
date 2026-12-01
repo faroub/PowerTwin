@@ -66,6 +66,7 @@ class SimulationRunner:
         self._paused: bool = False
         self._stop_event: threading.Event = threading.Event()
         self._action_lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
         # The generation of the thread that currently owns the runner. Every
         # start increments it; a thread that finds a newer generation has
         # been superseded and must neither tick nor clear the runner state.
@@ -147,72 +148,72 @@ class SimulationRunner:
         would let the platform believe that the plant is advancing, and the
         unstarted thread it kept could never be joined.
         """
-        with self._action_lock:
-            if self._running and not self._paused:
-                logger.warning("Simulation runner is already running.")
-                return
-
-            self._running = True
-            self._paused = False
-            self._stop_event.clear()
-
-            self._generation += 1
-            generation = self._generation
-            thread = threading.Thread(
-                target=self._execution_loop,
-                args=(generation,),
-                name="PowerTwin-simulation-run",
-                daemon=True,
-            )
-            self._thread = thread
-
-        manager = self._resolve_manager()
-        try:
-            if manager is not None:
-                manager.start()
-            self._started_at_wall = time.perf_counter()
-            thread.start()
-        except Exception:
-            # The start did not happen. The runner state is rolled back to
-            # what it was before the attempt, and the failure is passed on to
-            # the caller: a start that failed must not be reported as a run.
+        with self._lifecycle_lock:
             with self._action_lock:
-                if generation == self._generation:
-                    self._running = False
-                    self._paused = False
-                    self._thread = None
-                    # The thread of this generation never ran. The stop event
-                    # is raised anyway so that a thread of an older
-                    # generation leaves as soon as it looks at the event
-                    # again.
-                    self._stop_event.set()
-            raise
+                if self._running and not self._paused:
+                    logger.warning("Simulation runner is already running.")
+                    return
+
+                self._running = True
+                self._paused = False
+                self._stop_event.clear()
+
+                self._generation += 1
+                generation = self._generation
+                thread = threading.Thread(
+                    target=self._execution_loop,
+                    args=(generation,),
+                    name="PowerTwin-simulation-run",
+                    daemon=True,
+                )
+                self._thread = thread
+
+            manager = self._resolve_manager()
+            try:
+                if manager is not None:
+                    manager.start()
+                self._started_at_wall = time.perf_counter()
+                thread.start()
+            except Exception:
+                # The start did not happen. The runner state is rolled back to
+                # what it was before the attempt, and the failure is passed on
+                # to the caller.
+                with self._action_lock:
+                    if generation == self._generation:
+                        self._running = False
+                        self._paused = False
+                        self._thread = None
+                        self._stop_event.set()
+                raise
 
     def pause(self) -> None:
         """Pause the execution loop at the next tick boundary."""
-        with self._action_lock:
-            self._paused = True
-        manager = self._resolve_manager()
-        if manager is not None:
-            manager.pause()
+        with self._lifecycle_lock:
+            with self._action_lock:
+                self._paused = True
+            manager = self._resolve_manager()
+            if manager is not None:
+                manager.pause()
 
     def resume(self) -> None:
         """Resume a paused execution loop."""
-        with self._action_lock:
-            self._paused = False
-        manager = self._resolve_manager()
-        if manager is not None:
-            manager.resume()
+        with self._lifecycle_lock:
+            with self._action_lock:
+                self._paused = False
+            manager = self._resolve_manager()
+            if manager is not None:
+                manager.resume()
 
     def stop(self) -> None:
         """Stop the execution loop and mark the engine as stopped."""
-        with self._action_lock:
-            self._running = False
-            self._paused = False
-            self._stop_event.set()
-        manager = self._resolve_manager()
-        if manager is not None:
-            manager.stop()
+        with self._lifecycle_lock:
+            with self._action_lock:
+                self._running = False
+                self._paused = False
+                self._stop_event.set()
+            manager = self._resolve_manager()
+            if manager is not None:
+                manager.stop()
 
     def stop_with_timeout(self, timeout_s: float = 10.0) -> bool:
         """Stop the runner and wait for the thread to finish cleanly.
@@ -230,39 +231,43 @@ class SimulationRunner:
             run, and a caller that ignores the answer reports a run as
             stopped while it is still ticking.
         """
-        thread = self._thread
-        self.stop()
-        if thread is not None:
-            thread.join(timeout=timeout_s)
-            return not thread.is_alive()
-        return True
+        with self._lifecycle_lock:
+            thread = self._thread
+            self.stop()
+            if thread is not None:
+                thread.join(timeout=timeout_s)
+                return not thread.is_alive()
+            return True
 
     def shutdown(self) -> None:
         """Graceful teardown: stop the loop, reset the engine, clean up resources."""
-        stopped = self.stop_with_timeout()
-        if not stopped:
-            # The thread outlived the timeout. The engine is **not** reset
-            # under it: a reset would change the state of a simulation that
-            # is still executing a tick.
-            logger.error(
-                "The simulation execution thread did not stop within the shutdown timeout; "
-                "the engine is left as it is and the reset is skipped."
-            )
-            return
-        try:
-            manager = self._resolve_manager()
-            if manager is not None:
-                manager.reset()
-        except Exception as err:
-            logger.error("Error resetting simulation engine on shutdown: %s", err)
+        with self._lifecycle_lock:
+            stopped = self.stop_with_timeout()
+            if not stopped:
+                # The thread outlived the timeout. The engine is **not** reset
+                # under it: a reset would change the state of a simulation
+                # that is still executing a tick.
+                logger.error(
+                    "The simulation execution thread did not stop within the shutdown timeout; "
+                    "the engine is left as it is and the reset is skipped."
+                )
+                return
+            try:
+                manager = self._resolve_manager()
+                if manager is not None:
+                    manager.reset()
+            except Exception as err:
+                logger.error("Error resetting simulation engine on shutdown: %s", err)
 
     def single_step(self) -> list[str]:
         """Execute exactly one tick outside of the loop thread."""
-        return self._execute_steps(1)
+        with self._lifecycle_lock:
+            return self._execute_steps(1)
 
     def step(self, num_ticks: int = 1) -> list[str]:
         """Execute num_ticks ticks outside of the loop thread."""
-        return self._execute_steps(num_ticks)
+        with self._lifecycle_lock:
+            return self._execute_steps(num_ticks)
 
     def _execute_steps(self, num_ticks: int) -> list[str]:
         """Execute a tick batch directly on the authoritative resolver manager."""
@@ -285,17 +290,22 @@ class SimulationRunner:
         model and the control endpoint use, so a factor that is refused at
         the API cannot reach the runner by another route.
         """
-        self._speed_factor = validate_speed_factor(multiplier)
-        manager = self._resolve_manager()
-        if manager is not None:
-            manager.set_speed_factor(multiplier)
+        with self._lifecycle_lock:
+            self._speed_factor = validate_speed_factor(multiplier)
+            manager = self._resolve_manager()
+            if manager is not None:
+                manager.set_speed_factor(multiplier)
 
     def reset(self) -> None:
         """Reset the engine to its initial conditions."""
-        self.stop()
-        manager = self._resolve_manager()
-        if manager is not None:
-            manager.reset()
+        with self._lifecycle_lock:
+            if not self.stop_with_timeout():
+                raise SimulationError(
+                    "The simulation execution thread did not stop; reset was refused."
+                )
+            manager = self._resolve_manager()
+            if manager is not None:
+                manager.reset()
 
     def create_snapshot(self) -> Any:
         """Capture engine state snapshot."""
@@ -306,10 +316,11 @@ class SimulationRunner:
 
     def restore_snapshot(self, snapshot: Any) -> None:
         """Restore engine state from a snapshot."""
-        manager = self._resolve_manager()
-        if manager is None:
-            raise SimulationError("No simulation engine attached to this runner")
-        manager.restore_snapshot(snapshot)
+        with self._lifecycle_lock:
+            manager = self._resolve_manager()
+            if manager is None:
+                raise SimulationError("No simulation engine attached to this runner")
+            manager.restore_snapshot(snapshot)
 
     # ---------------------------------------------------------------- #
     # Execution loop

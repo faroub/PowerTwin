@@ -83,6 +83,21 @@ class _GatedStepManager(SimulationRunManager):
         return super().step(num_ticks)
 
 
+class _GatedStartManager(SimulationRunManager):
+    """A manager whose start waits until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.start_entered = threading.Event()
+        self.start_release = threading.Event()
+
+    def start(self) -> None:
+        self.start_entered.set()
+        if not self.start_release.wait(timeout=WAIT_TIMEOUT_S):
+            raise TimeoutError("test did not release manager start")
+        super().start()
+
+
 class _GatedTeardownRunner(SimulationRunner):
     """A runner whose execution thread is held in its teardown.
 
@@ -340,6 +355,50 @@ def test_a_start_that_the_engine_refuses_leaves_no_run_behind() -> None:
     # The stop path must work on the rolled-back runner: joining a thread
     # that was never started raises RuntimeError.
     assert runner.stop_with_timeout(timeout_s=0.1) is True
+
+
+def test_stop_waits_until_a_start_has_started_its_thread() -> None:
+    """STOP must not join an unstarted thread or overtake engine startup."""
+    manager = _GatedStartManager()
+    runner = SimulationRunner(manager)
+    starter = threading.Thread(target=runner.start, name="starter")
+    stop_started = threading.Event()
+    stop_finished = threading.Event()
+    stop_results: list[bool] = []
+    stop_errors: list[Exception] = []
+
+    def stop() -> None:
+        stop_started.set()
+        try:
+            stop_results.append(runner.stop_with_timeout(timeout_s=WAIT_TIMEOUT_S))
+        except Exception as err:
+            stop_errors.append(err)
+        finally:
+            stop_finished.set()
+
+    starter.start()
+    assert manager.start_entered.wait(timeout=WAIT_TIMEOUT_S)
+    stopper = threading.Thread(target=stop, name="stopper")
+    stopper.start()
+
+    try:
+        assert stop_started.wait(timeout=WAIT_TIMEOUT_S)
+        assert not stop_finished.wait(timeout=0.05), (
+            "STOP completed while the manager was still starting"
+        )
+    finally:
+        manager.start_release.set()
+
+    starter.join(timeout=WAIT_TIMEOUT_S)
+    stopper.join(timeout=WAIT_TIMEOUT_S)
+
+    assert not starter.is_alive()
+    assert not stopper.is_alive()
+    assert stop_errors == []
+    assert stop_results == [True]
+    assert manager.state == SimulationState.STOPPED
+    assert runner.is_running is False
+    assert runner.is_thread_alive is False
 
 
 def test_a_stop_during_a_paced_wait_is_honoured_promptly() -> None:

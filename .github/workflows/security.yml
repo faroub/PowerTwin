@@ -154,7 +154,8 @@ jobs:
 
       # The frontend image is deployed exactly like the backend image, so it
       # is scanned exactly like the backend image and under the same two
-      # policies. It was previously not scanned at all.
+      # policies. Its Alpine runtime applies `apk upgrade --no-cache` to pick
+      # up published OS fixes after the digest-pinned base image was built.
       - name: Scan Frontend Image — Operating-System Packages (fixable only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

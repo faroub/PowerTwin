@@ -1,6 +1,7 @@
 """Automated Unit & Integration Tests for Single Equipment Ownership Topology Engine."""
 
 import pytest
+from pydantic import ValidationError
 
 from backend.app.controllers.ems import EnergyManagementSystem
 from backend.app.controllers.equipment_controller import BESSEquipmentController
@@ -75,8 +76,8 @@ def test_single_equipment_instance_ownership_verification() -> None:
         equipment_controller=eq_ctrl,
     )
 
-    # Check setpoint on the scheduler task instance -> Matches exactly
-    assert pcs_from_task.requested_p_w == 500_000.0
+    # The identity assertion above proves this is the scheduler-owned PCS instance.
+    assert pcs_from_list.requested_p_w == 500_000.0
 
 
 def test_variant_50mw_200mwh_multi_vendor_plant_loading() -> None:
@@ -226,3 +227,61 @@ def test_unsupported_plugin_version_detection() -> None:
         "Plugin 'unregistered_battery_v99' referenced by Container 'C1' not found" in err
         for err in errors
     )
+
+
+def test_topology_rejects_non_finite_ratings() -> None:
+    """Topology values that cannot represent a physical rating are refused."""
+    config = PlantTopologyFactory.load_config_from_yaml("configs/reference_10mw_20mwh.yaml")
+    values = config.model_dump()
+    values["rated_power_w"] = float("nan")
+
+    with pytest.raises(ValidationError):
+        PlantTopologyConfig.model_validate(values)
+
+    values["rated_power_w"] = 10_000_000.0
+    values["equipment_controller"]["max_container_temp_c"] = float("inf")
+    with pytest.raises(ValidationError, match="finite"):
+        PlantTopologyConfig.model_validate(values)
+
+
+def test_topology_rejects_unknown_fields_in_yaml() -> None:
+    """A misspelled topology field must not silently disappear."""
+    config = PlantTopologyFactory.load_config_from_yaml("configs/reference_10mw_20mwh.yaml")
+    values = config.model_dump()
+    values["rated_energry_wh"] = values["rated_energy_wh"]
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        PlantTopologyConfig.model_validate(values)
+
+
+def test_topology_rejects_non_positive_equipment_ratings() -> None:
+    """Basic physical ratings must be positive before a plant can be built."""
+    with pytest.raises(ValidationError):
+        ContainerConfig(container_id="C1", capacity_wh=0.0)
+
+    with pytest.raises(ValidationError):
+        PCSUnitConfig(
+            pcs_id="PCS_01",
+            rated_active_power_w=1.0,
+            rated_apparent_power_va=1.0,
+            dc_voltage_min_v=1200.0,
+            dc_voltage_max_v=800.0,
+        )
+
+
+def test_voltage_validation_checks_every_pcs_and_transformer() -> None:
+    """Later units on the modeled common bus must not bypass voltage checks."""
+    config = PlantTopologyFactory.load_config_from_yaml("configs/reference_10mw_20mwh.yaml")
+    config.pcs_units[1].ac_voltage_v = 777.0
+    second_transformer = config.transformers[0].model_copy(
+        update={
+            "transformer_id": "XFRM_MAIN_02",
+            "secondary_voltage_v": 12000.0,
+        }
+    )
+    config.transformers.append(second_transformer)
+
+    errors = TopologyValidator().validate_topology(config)
+
+    assert any("PCS_02" in error and "voltage" in error.lower() for error in errors)
+    assert any("XFRM_MAIN_02" in error and "voltage" in error.lower() for error in errors)
