@@ -209,6 +209,16 @@ journal data.
   database is `powertwin_db`. Changing the environment variable does not
   rename or create a database in an already-initialized volume; do not delete
   the volume just to correct this name.
+- **Migration says password authentication failed for `powertwin`:** the
+  existing volume keeps the database role password from its original
+  initialization; changing `POSTGRES_PASSWORD` in `.env` does not update that
+  role. Open a local PostgreSQL prompt with
+  `docker compose exec timescaledb psql -U powertwin -d postgres`, run
+  `\password powertwin`, and enter the value currently set as
+  `POSTGRES_PASSWORD` when prompted. Then exit with `\q`, remove only the
+  failed one-shot migration container using `docker compose rm -f migrate`,
+  and run `docker compose up -d` again. The password prompt avoids putting the
+  secret in shell history or SQL text.
 - **`ERR_CONNECTION_REFUSED` at `127.0.0.1:5173`:** check that Docker is
   running, then inspect `docker compose ps -a` and the frontend/backend logs.
   The frontend waits for a healthy backend, which in turn waits for the
