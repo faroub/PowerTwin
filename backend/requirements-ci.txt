@@ -40,7 +40,7 @@ pytest-cov==7.1.0
 coverage==7.17.5
 
 # Property-based physics testing.
-hypothesis==6.170.17
+hypothesis==6.170.27
 
 # Dependency vulnerability auditing.
 pip-audit==2.10.1
