@@ -37,7 +37,7 @@ pytest-cov==7.1.0
 # produced by an unpinned version is a report the pipeline cannot reproduce:
 # a tool upgrade would then change the numbers the gate decides on without
 # any change to the repository.
-coverage==7.17.5
+coverage==7.18.0
 
 # Property-based physics testing.
 hypothesis==6.170.17
