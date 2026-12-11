@@ -25,7 +25,7 @@ ruff==0.17.6
 
 # Static type checking.
 mypy==2.4.1
-types-PyYAML==6.0.12.20261122
+types-PyYAML==6.0.12.20261206
 
 # Test execution and coverage measurement.
 pytest==9.2.0
