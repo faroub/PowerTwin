@@ -21,7 +21,7 @@
 # equipment belong in this file.
 
 # Formatting and linting.
-ruff==0.17.6
+ruff==0.17.7
 
 # Static type checking.
 mypy==2.4.1
