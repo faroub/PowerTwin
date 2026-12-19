@@ -58,6 +58,10 @@ From the root repository folder, build the Fat-JAR executables:
 
 # Build Backend Fat-JAR executable (build/openems-backend.jar)
 ./gradlew buildBackend
+
+# Verify code style and run tests (recommended before committing)
+./gradlew checkstyleAll
+./gradlew :io.openems.edge.controller.ess.balancing:test
 ```
 
 ### Step 2: Run OpenEMS Edge
@@ -66,7 +70,7 @@ java -jar build/openems-edge.jar
 ```
 - **Felix Web Console**: `http://localhost:8080/system/console/configMgr`
 - **Default Credentials**: Username: `admin` | Password: `admin`
-- **WebSocket Server**: `ws://localhost:8085`
+- **WebSocket Server**: `ws://localhost:8085` (Controller Api Websocket)
 
 ### Step 3: Run OpenEMS Backend
 ```bash
@@ -74,8 +78,8 @@ java -jar build/openems-backend.jar
 ```
 - **Felix Web Console**: `http://localhost:8079/system/console/configMgr`
 - **Default Credentials**: Username: `admin` | Password: `admin`
-- **Edge WebSocket Port**: `8081`
-- **UI WebSocket Port**: `8082`
+- **Edge Manager WebSocket Port**: `8083` (Backend ↔ Edge communication)
+- **UI WebSocket Port**: `8082` (Backend ↔ UI communication)
 
 ---
 
@@ -99,8 +103,10 @@ To set up the simulated battery, grid meter, load profile, and setpoint controll
    - ID: `ctrlFixActivePower0` | Ess-ID: `ess0` | Mode: `MANUAL_ON` | Power: `-2500` W
 8. **Controller Fix Reactive Power Symmetric** (`Controller.Symmetric.FixReactivePower`):
    - ID: `ctrlFixReactivePower0` | Ess-ID: `ess0` | Mode: `MANUAL_ON` | Power: `1000` var
-9. **Controller Api Backend** (`Controller.Api.Backend`):
-   - ID: `ctrlBackend0` | URI: `ws://localhost:8081` | Apikey: `owner`
+9. **Controller Ess Balancing** (`Controller.Ess.Balancing`) — *Alternative to Fix Active Power*:
+   - ID: `ctrlBalancing0` | Ess-ID: `ess0` | Grid-Meter-ID: `meter0` | Target Grid Setpoint: `0` W
+10. **Controller Api Backend** (`Controller.Api.Backend`):
+   - ID: `ctrlBackend0` | URI: `ws://localhost:8083` | Apikey: `owner`
 
 ---
 
@@ -215,4 +221,5 @@ Open your browser and navigate to:
 | **Technology** | HTML5, Modern CSS, Vanilla JS | Angular 22, Ionic 8, TypeScript |
 | **Dependencies** | None (Runs directly in browser) | OpenEMS UI (`npm start` / `ng serve`) |
 | **Best For** | QA engineers, automated testing, external HIL | In-app user control, Angular developers |
-| **Route / URL** | `file:///path/to/tools/ui-simulator/index.html` | `http://localhost:4200/simulator` |
+| **Route / URL** | `file:///path/to/tools/ui-simulator/index.html` | `http://localhost:4200/simulator` or `http://localhost:4200/device/0/simulator` |
+| **WebSocket Target** | Edge (`:8085`) or Backend (`:8082`) | Backend (`:8082`) via Angular services |

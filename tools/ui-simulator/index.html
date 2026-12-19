@@ -69,6 +69,15 @@
             border: 1px solid var(--accent-success);
         }
 
+        .mode-badge {
+            font-size: 0.7rem;
+            padding: 2px 6px;
+            border-radius: 8px;
+            font-weight: 600;
+            background-color: var(--card-border);
+            color: var(--text-secondary);
+        }
+
         .connection-bar {
             display: flex;
             gap: 12px;
@@ -237,6 +246,7 @@
         <h1>⚡ OpenEMS UI Simulator</h1>
         <div class="connection-bar">
             <span id="connectionBadge" class="badge status-disconnected">Disconnected</span>
+            <span id="modeBadge" class="mode-badge">Edge Mode</span>
             <input type="text" id="wsUrl" value="ws://localhost:8085" placeholder="ws://localhost:8085" aria-label="WebSocket URL">
             <button id="connectBtn">Connect</button>
         </div>
@@ -429,7 +439,12 @@
 
             const url = wsUrlInput.value.trim();
             isBackendConnection = url.includes('8082') || url.includes('backend');
-            log(`Connecting to ${url} (Backend Mode: ${isBackendConnection})...`);
+            const modeBadge = document.getElementById('modeBadge');
+            modeBadge.textContent = isBackendConnection ? 'Backend Mode' : 'Edge Mode';
+            modeBadge.style.backgroundColor = isBackendConnection ? 'rgba(56, 189, 248, 0.2)' : 'rgba(251, 191, 36, 0.2)';
+            modeBadge.style.color = isBackendConnection ? 'var(--accent-primary)' : 'var(--accent-warning)';
+            modeBadge.style.border = isBackendConnection ? '1px solid var(--accent-primary)' : '1px solid var(--accent-warning)';
+            log(`Connecting to ${url} (${isBackendConnection ? 'Backend' : 'Edge'} Mode)...`);
 
             try {
                 socket = new WebSocket(url);
@@ -586,6 +601,7 @@
                 channelId: 'ActivePower',
                 value: val
             });
+            // Note: datasource0 may not have a 'Value' channel depending on CSV source type
             sendJsonRpc('setChannelValue', {
                 componentId: 'datasource0',
                 channelId: 'Value',

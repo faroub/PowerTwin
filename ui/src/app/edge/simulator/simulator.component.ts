@@ -152,7 +152,11 @@ export class SimulatorComponent implements OnInit, OnDestroy {
         this.websocket.sendRequest(
             new UpdateComponentConfigRequest({
                 componentId: "ctrlFixReactivePower0",
-                properties: [{ name: "power", value: val }],
+                properties: [
+                    { name: "mode", value: "MANUAL_ON" },
+                    { name: "power", value: val },
+                    { name: "ess.id", value: "ess0" }
+                ],
             }),
         );
     }
