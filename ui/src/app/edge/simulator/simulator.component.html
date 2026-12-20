@@ -5,6 +5,19 @@
       <p class="subtitle">Interactive Active/Reactive Power Setpoint & Simulation Dashboard</p>
     </div>
 
+    <!-- Connection Status & Error Alert -->
+    <div class="connection-alert-row">
+      <div class="connection-badge" [class]="'connection-badge ' + connectionStatus().color">
+        <ion-icon [slot]="'start'" [name]="connectionStatus().connected ? 'checkmark-circle' : connectionStatus().connecting ? 'hourglass' : 'circle'"></ion-icon>
+        {{ connectionStatus().label }}
+      </div>
+      @if (error()) {
+        <div class="error-alert">
+          {{ error() }}
+        </div>
+      }
+    </div>
+
     <ion-grid>
       <ion-row>
         <!-- Controls Column -->
@@ -19,7 +32,13 @@
                 <ion-label position="stacked">
                   Target Power: <strong>{{ activePower() }} W</strong>
                 </ion-label>
-                <ion-range min="-10000" max="10000" step="250" [value]="activePower()" (ionChange)="onActivePowerChange($event)">
+                <ion-range
+                  min="-10000"
+                  max="10000"
+                  step="250"
+                  [value]="activePower()"
+                  (ionChange)="onActivePowerChange($event)"
+                >
                   <ion-label slot="start">-10 kW (Charge)</ion-label>
                   <ion-label slot="end">+10 kW (Discharge)</ion-label>
                 </ion-range>
@@ -37,7 +56,13 @@
                 <ion-label position="stacked">
                   Target Reactive Power: <strong>{{ reactivePower() }} var</strong>
                 </ion-label>
-                <ion-range min="-5000" max="5000" step="250" [value]="reactivePower()" (ionChange)="onReactivePowerChange($event)">
+                <ion-range
+                  min="-5000"
+                  max="5000"
+                  step="250"
+                  [value]="reactivePower()"
+                  (ionChange)="onReactivePowerChange($event)"
+                >
                   <ion-label slot="start">-5 kvar (Inductive)</ion-label>
                   <ion-label slot="end">+5 kvar (Capacitive)</ion-label>
                 </ion-range>
@@ -56,7 +81,13 @@
                 <ion-label position="stacked">
                   Simulated Household Load: <strong>{{ gridLoad() }} W</strong>
                 </ion-label>
-                <ion-range min="0" max="15000" step="250" [value]="gridLoad()" (ionChange)="onGridLoadChange($event)">
+                <ion-range
+                  min="0"
+                  max="15000"
+                  step="250"
+                  [value]="gridLoad()"
+                  (ionChange)="onGridLoadChange($event)"
+                >
                   <ion-label slot="start">0 W</ion-label>
                   <ion-label slot="end">15 kW</ion-label>
                 </ion-range>
@@ -67,7 +98,13 @@
                 <ion-label position="stacked">
                   Simulated Solar PV Power: <strong>{{ pvPower() }} W</strong>
                 </ion-label>
-                <ion-range min="0" max="15000" step="250" [value]="pvPower()" (ionChange)="onPvPowerChange($event)">
+                <ion-range
+                  min="0"
+                  max="15000"
+                  step="250"
+                  [value]="pvPower()"
+                  (ionChange)="onPvPowerChange($event)"
+                >
                   <ion-label slot="start">0 W</ion-label>
                   <ion-label slot="end">15 kW</ion-label>
                 </ion-range>
@@ -78,7 +115,13 @@
                 <ion-label position="stacked">
                   Battery State of Charge (SoC): <strong>{{ batterySocOverride() }} %</strong>
                 </ion-label>
-                <ion-range min="0" max="100" step="1" [value]="batterySocOverride()" (ionChange)="onBatterySocChange($event)">
+                <ion-range
+                  min="0"
+                  max="100"
+                  step="1"
+                  [value]="batterySocOverride()"
+                  (ionChange)="onBatterySocChange($event)"
+                >
                   <ion-label slot="start">0 %</ion-label>
                   <ion-label slot="end">100 %</ion-label>
                 </ion-range>
@@ -92,11 +135,24 @@
               <ion-card-title>🎯 Simulation Presets</ion-card-title>
             </ion-card-header>
             <ion-card-content class="preset-buttons">
-              <ion-button color="primary" fill="outline" (click)="applyPreset('max_charge')"> 🔋 Max Charge (-10kW) </ion-button>
-              <ion-button color="success" fill="outline" (click)="applyPreset('max_discharge')"> ⚡ Max Discharge (+10kW) </ion-button>
-              <ion-button color="warning" fill="outline" (click)="applyPreset('peak_shaving')"> 📈 High Load (12kW) </ion-button>
-              <ion-button color="tertiary" fill="outline" (click)="applyPreset('solar_peak')"> ☀️ Solar Peak (10kW) </ion-button>
-              <ion-button color="medium" fill="outline" (click)="applyPreset('off_grid')"> 🔌 Off-Grid (0W) </ion-button>
+              <ion-button color="primary" fill="outline" (click)="applyPreset('max_charge')">
+                🔋 Max Charge (-10kW)
+              </ion-button>
+              <ion-button color="success" fill="outline" (click)="applyPreset('max_discharge')">
+                ⚡ Max Discharge (+10kW)
+              </ion-button>
+              <ion-button color="warning" fill="outline" (click)="applyPreset('peak_shaving')">
+                📈 High Load (12kW)
+              </ion-button>
+              <ion-button color="tertiary" fill="outline" (click)="applyPreset('solar_peak')">
+                ☀️ Solar Peak (10kW)
+              </ion-button>
+              <ion-button color="medium" fill="outline" (click)="applyPreset('off_grid')">
+                🔌 Off-Grid (0W)
+              </ion-button>
+              <ion-button color="medium" fill="outline" (click)="applyPreset('reset')">
+                🔄 Reset Defaults
+              </ion-button>
             </ion-card-content>
           </ion-card>
         </ion-col>
@@ -129,6 +185,34 @@
                   <span class="stat-label">Consumption Power</span>
                   <span class="stat-value">{{ telemetry().consumptionActivePower }} W</span>
                 </div>
+                <div class="stat-card">
+                  <span class="stat-label">System State</span>
+                  <span class="stat-value">{{ telemetry().systemState }}</span>
+                </div>
+              </div>
+            </ion-card-content>
+          </ion-card>
+
+          <!-- JSON-RPC Log -->
+          <ion-card>
+            <ion-card-header>
+              <ion-card-title>💬 JSON-RPC Protocol Log</ion-card-title>
+            </ion-card-header>
+            <ion-card-content>
+              <div class="log-terminal">
+                @if (jsonRpcLog().length === 0) {
+                  <div class="log-entry">
+                    <span class="log-time">[System]</span>
+                    <span class="log-recv">No requests sent yet.</span>
+                  </div>
+                }
+                @for (entry of jsonRpcLog(); track entry.time + entry.method) {
+                  <div class="log-entry" [class]="'log-entry ' + entry.direction">
+                    <span class="log-time">[{{ entry.time }}]</span>
+                    <span [class]="'log-' + entry.direction">{{ entry.method }}</span>
+                    <span class="log-payload">{{ entry.payload | json }}</span>
+                  </div>
+                }
               </div>
             </ion-card-content>
           </ion-card>

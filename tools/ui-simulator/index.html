@@ -345,6 +345,7 @@
                     <button class="btn-preset" onclick="applyPreset('peak_shaving')">📈 High Grid Load (12kW)</button>
                     <button class="btn-preset" onclick="applyPreset('solar_peak')">☀️ High Solar PV (10kW)</button>
                     <button class="btn-preset" onclick="applyPreset('off_grid')">🔌 Off-Grid Simulation (0W)</button>
+                    <button class="btn-preset" onclick="applyPreset('reset')">🔄 Reset Defaults</button>
                 </div>
             </div>
 
@@ -519,9 +520,11 @@
             sendJsonRpc('authenticateWithPassword', { password: 'admin' });
         }
 
+        let subId = 1;
+
         function subscribeChannels() {
             sendJsonRpc('subscribeChannels', {
-                count: reqId,
+                count: subId++,
                 channels: [
                     '_sum/EssActivePower',
                     '_sum/EssReactivePower',
@@ -593,6 +596,8 @@
         });
 
         // Grid Load Simulation (meter0 & datasource0)
+        // Note: datasource0 may not have a 'Value' channel depending on CSV source type.
+        // Sending to a non-existent channel is safe — the server returns an error response that is logged.
         rangeGridLoad.addEventListener('change', () => {
             const val = parseInt(rangeGridLoad.value);
             valGridLoad.textContent = `${val} W`;
@@ -601,7 +606,6 @@
                 channelId: 'ActivePower',
                 value: val
             });
-            // Note: datasource0 may not have a 'Value' channel depending on CSV source type
             sendJsonRpc('setChannelValue', {
                 componentId: 'datasource0',
                 channelId: 'Value',
@@ -626,19 +630,28 @@
                 case 'max_charge':
                     rangeP.value = -10000;
                     valP.textContent = '-10000 W';
+                    rangeQ.value = 0;
+                    valQ.textContent = '0 var';
                     rangeP.dispatchEvent(new Event('change'));
+                    rangeQ.dispatchEvent(new Event('change'));
                     break;
                 case 'max_discharge':
                     rangeP.value = 10000;
                     valP.textContent = '10000 W';
+                    rangeQ.value = 0;
+                    valQ.textContent = '0 var';
                     rangeP.dispatchEvent(new Event('change'));
+                    rangeQ.dispatchEvent(new Event('change'));
                     break;
                 case 'peak_shaving':
                     rangeP.value = 5000;
                     valP.textContent = '5000 W';
+                    rangeQ.value = 0;
+                    valQ.textContent = '0 var';
                     rangeGridLoad.value = 12000;
                     valGridLoad.textContent = '12000 W';
                     rangeP.dispatchEvent(new Event('change'));
+                    rangeQ.dispatchEvent(new Event('change'));
                     rangeGridLoad.dispatchEvent(new Event('change'));
                     break;
                 case 'solar_peak':
@@ -648,10 +661,30 @@
                 case 'off_grid':
                     rangeP.value = 0;
                     valP.textContent = '0 W';
+                    rangeQ.value = 0;
+                    valQ.textContent = '0 var';
                     rangeGridLoad.value = 0;
                     valGridLoad.textContent = '0 W';
                     rangeP.dispatchEvent(new Event('change'));
+                    rangeQ.dispatchEvent(new Event('change'));
                     rangeGridLoad.dispatchEvent(new Event('change'));
+                    break;
+                case 'reset':
+                    rangeP.value = -2500;
+                    valP.textContent = '-2500 W';
+                    rangeQ.value = 1000;
+                    valQ.textContent = '1000 var';
+                    rangeGridLoad.value = 3500;
+                    valGridLoad.textContent = '3500 W';
+                    rangePv.value = 4000;
+                    valPv.textContent = '4000 W';
+                    rangeSoc.value = 50;
+                    valSoc.textContent = '50 %';
+                    rangeP.dispatchEvent(new Event('change'));
+                    rangeQ.dispatchEvent(new Event('change'));
+                    rangeGridLoad.dispatchEvent(new Event('change'));
+                    rangePv.dispatchEvent(new Event('change'));
+                    rangeSoc.dispatchEvent(new Event('change'));
                     break;
             }
         }

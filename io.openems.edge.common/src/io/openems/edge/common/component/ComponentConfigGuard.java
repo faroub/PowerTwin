@@ -102,8 +102,9 @@ public final class ComponentConfigGuard {
 					"isRunning") //
 			// ui/src/app/edge/live/Controller/Ess/FixActivePower/modal/modal.html
 			// ui/src/app/edge/live/Controller/Ess/FixActivePower/shared/shared.ts
+			// ui/src/app/edge/simulator/simulator.component.ts
 			.add("Controller.Ess.FixActivePower", //
-					"mode", "power", "chargeOncePower", "chargeOnceTargetSocEnable", "chargeOnceTargetSoc",
+					"mode", "power", "ess.id", "chargeOncePower", "chargeOnceTargetSocEnable", "chargeOnceTargetSoc",
 					"dischargeOncePower", "dischargeOnceTargetSocEnable", "dischargeOnceTargetSoc") //
 			// ui/src/app/edge/live/Controller/Ess/GridOptimizedCharge/modal/modal.html
 			// ui/src/app/edge/live/Controller/Ess/GridOptimizedCharge/settings/settings.ts

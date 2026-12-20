@@ -223,3 +223,9 @@ Open your browser and navigate to:
 | **Best For** | QA engineers, automated testing, external HIL | In-app user control, Angular developers |
 | **Route / URL** | `file:///path/to/tools/ui-simulator/index.html` | `http://localhost:4200/simulator` or `http://localhost:4200/device/0/simulator` |
 | **WebSocket Target** | Edge (`:8085`) or Backend (`:8082`) | Backend (`:8082`) via Angular services |
+| **Connection Status** | WebSocket connected/disconnected badge | Connection status badge + Edge/Websocket state |
+| **JSON-RPC Log** | Real-time protocol terminal | Real-time JSON-RPC request/response log |
+| **Error Handling** | Logged to terminal | Error alert + auto-clearing error messages |
+| **Telemetry** | P, Q, SoC, Grid, Consumption | P, Q, SoC, Grid, Consumption + System State |
+| **Presets** | Max Charge, Max Discharge, Peak Shaving, Solar Peak, Off-Grid | + Reset Defaults |
+| **datasource0 Value Channel** | Sent to meter0 and datasource0 | Sent to meter0 and datasource0 |
