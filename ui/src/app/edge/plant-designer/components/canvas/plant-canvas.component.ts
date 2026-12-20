@@ -1,12 +1,12 @@
-import { ChangeDetectionStrategy, Component, effect, inject, signal, WritableSignal } from "@angular/core";
 import { CommonModule } from "@angular/common";
+import { ChangeDetectionStrategy, Component, effect, inject, signal, WritableSignal } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { PlantDesignService } from "../../services/plant-design-service";
-import { EdgeDeployService } from "../../services/edge-deploy-service";
-import { Websocket } from "src/app/shared/service/websocket";
-import { Service } from "src/app/shared/service/service";
 import { TranslateService } from "@ngx-translate/core";
+import { Service } from "src/app/shared/service/service";
+import { Websocket } from "src/app/shared/service/websocket";
 import { DeviceType, getDeviceTypeInfo, DEVICE_TYPE_REGISTRY } from "../../models/plant-design";
+import { EdgeDeployService } from "../../services/edge-deploy-service";
+import { PlantDesignService } from "../../services/plant-design-service";
 
 interface Point {
     readonly x: number;
@@ -22,6 +22,18 @@ interface Point {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlantCanvasComponent {
+    public readonly design: WritableSignal<PlantDesign> = signal(
+        this.designService.getDesign(),
+    );
+
+    public readonly deviceTypes = DEVICE_TYPE_REGISTRY;
+
+    public readonly selectedDeviceId: WritableSignal<string | null> = signal(null);
+    public readonly hoveredConnection: WritableSignal<{ source: string; target: string } | null> = signal(null);
+
+    public readonly connectionTempX: WritableSignal<number> = signal(0);
+    public readonly connectionTempY: WritableSignal<number> = signal(0);
+
     private readonly designService: PlantDesignService = inject(PlantDesignService);
     private readonly deployService: EdgeDeployService = inject(EdgeDeployService);
     private readonly websocket: Websocket = inject(Websocket);
@@ -34,18 +46,6 @@ export class PlantCanvasComponent {
     private dragOffset: Point = { x: 0, y: 0 };
     private isConnecting = false;
     private connectionSourceDeviceId = "";
-
-    public readonly design: WritableSignal<PlantDesign> = signal(
-        this.designService.getDesign(),
-    );
-
-    public readonly deviceTypes = DEVICE_TYPE_REGISTRY;
-
-    public readonly selectedDeviceId: WritableSignal<string | null> = signal(null);
-    public readonly hoveredConnection: WritableSignal<{ source: string; target: string } | null> = signal(null);
-
-    public readonly connectionTempX: WritableSignal<number> = signal(0);
-    public readonly connectionTempY: WritableSignal<number> = signal(0);
 
     constructor() {
         effect(() => {
@@ -214,33 +214,6 @@ export class PlantCanvasComponent {
         return device.y + device.height / 2;
     }
 
-    private getDeviceRectAt(clientX: number, clientY: number): { id: string; x: number; y: number; width: number; height: number } | null {
-        const svg = document.querySelector(".canvas-svg") as SVGSVGElement | null;
-        if (svg == null) {
-            return null;
-        }
-        const ctm = svg.getScreenCTM();
-        if (ctm == null) {
-            return null;
-        }
-        const point = svg.createSVGPoint();
-        point.x = clientX;
-        point.y = clientY;
-        const svgP = point.matrixTransform(ctm.inverse());
-
-        for (const device of this.design().devices) {
-            if (
-                svgP.x >= device.x &&
-                svgP.x <= device.x + device.width &&
-                svgP.y >= device.y &&
-                svgP.y <= device.y + device.height
-            ) {
-                return device;
-            }
-        }
-        return null;
-    }
-
     public async deployToEdge(): Promise<void> {
         const edge = await this.service.getCurrentEdge();
         if (edge == null) {
@@ -271,5 +244,32 @@ export class PlantCanvasComponent {
             this.translate.instant("PLANT_DESIGN.DEPLOY_SUCCESS", { edgeId: edge.id, count: requests.length }),
             "success",
         );
+    }
+
+    private getDeviceRectAt(clientX: number, clientY: number): { id: string; x: number; y: number; width: number; height: number } | null {
+        const svg = document.querySelector(".canvas-svg") as SVGSVGElement | null;
+        if (svg == null) {
+            return null;
+        }
+        const ctm = svg.getScreenCTM();
+        if (ctm == null) {
+            return null;
+        }
+        const point = svg.createSVGPoint();
+        point.x = clientX;
+        point.y = clientY;
+        const svgP = point.matrixTransform(ctm.inverse());
+
+        for (const device of this.design().devices) {
+            if (
+                svgP.x >= device.x &&
+                svgP.x <= device.x + device.width &&
+                svgP.y >= device.y &&
+                svgP.y <= device.y + device.height
+            ) {
+                return device;
+            }
+        }
+        return null;
     }
 }

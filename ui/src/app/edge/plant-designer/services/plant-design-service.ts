@@ -1,4 +1,5 @@
 import { Injectable, signal, WritableSignal } from "@angular/core";
+import { JsonUtils } from "src/app/shared/utils/json/json-utils";
 import {
     PlantDesign,
     DeviceType,
@@ -6,7 +7,6 @@ import {
     createDevice,
     createConnection,
 } from "../models/plant-design";
-import { JsonUtils } from "src/app/shared/utils/json/json-utils";
 
 /**
  * Service for saving, loading, and managing plant designs.

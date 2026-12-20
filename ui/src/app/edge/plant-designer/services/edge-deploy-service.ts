@@ -1,9 +1,9 @@
 import { Injectable } from "@angular/core";
-import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
-import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
-import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { JsonrpcRequest } from "src/app/shared/jsonrpc/base";
-import { PlantDesign, DeviceType, getDeviceTypeInfo, DEVICE_TYPE_REGISTRY } from "../models/plant-design";
+import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
+import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
+import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
+import { PlantDesign, PlantDevice, DeviceType, getDeviceTypeInfo } from "../models/plant-design";
 
 /**
  * Maps a PlantDesign to OpenEMS Edge component configurations.
