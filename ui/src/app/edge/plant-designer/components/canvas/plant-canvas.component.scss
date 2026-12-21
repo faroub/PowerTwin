@@ -21,6 +21,12 @@
     color: var(--ion-color-step-800, #0f172a);
 }
 
+.toolbar-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
 .canvas-wrapper {
     display: flex;
     flex: 1;
@@ -86,6 +92,21 @@
     stroke-width: 3;
 }
 
+.device-node.deploy-success rect {
+    stroke: var(--ion-color-success, #22c55e);
+    stroke-width: 3;
+}
+
+.device-node.deploy-failed rect {
+    stroke: var(--ion-color-danger, #dc2626);
+    stroke-width: 3;
+}
+
+.device-node.deploying rect {
+    stroke: var(--ion-color-warning, #fbbf24);
+    stroke-width: 3;
+}
+
 .device-label {
     pointer-events: none;
     user-select: none;
@@ -97,6 +118,10 @@
 }
 
 .device-icon-bg {
+    pointer-events: none;
+}
+
+.deploy-status-indicator {
     pointer-events: none;
 }
 
@@ -192,4 +217,102 @@
     outline: none;
     border-color: var(--ion-color-primary, #3b82f6);
     box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+
+.property-error {
+    font-size: 0.75rem;
+    color: var(--ion-color-danger, #dc2626);
+}
+
+.context-menu {
+    position: absolute;
+    background: white;
+    border: 1px solid var(--ion-color-step-200, #e2e8f0);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    padding: 8px 0;
+    min-width: 160px;
+    z-index: 1000;
+}
+
+.context-menu-item {
+    display: flex;
+    align-items: center;
+    padding: 8px 16px;
+    cursor: pointer;
+    font-size: 0.875rem;
+    color: var(--ion-color-step-800, #0f172a);
+}
+
+.context-menu-item ion-icon {
+    margin-right: 8px;
+    font-size: 1.25rem;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--ion-color-step-600, #64748b);
+}
+
+.context-menu-item:hover {
+    background: var(--ion-color-step-50, #f1f5f9);
+}
+
+.context-menu-divider {
+    height: 1px;
+    background: var(--ion-color-step-200, #e2e8f0);
+    margin: 4px 0;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 768px) {
+    .canvas-wrapper {
+        flex-direction: column;
+    }
+
+    .device-palette {
+        width: 100%;
+        flex-shrink: 0;
+        border-right: none;
+        border-bottom: 1px solid var(--ion-color-step-200, #e2e8f0);
+        max-height: 120px;
+        overflow-x: auto;
+        white-space: nowrap;
+    }
+
+    .device-palette ion-button {
+        display: inline-block;
+        margin-bottom: 0;
+        margin-right: 8px;
+    }
+
+    .device-properties {
+        width: 100%;
+        flex-shrink: 0;
+        border-left: none;
+        border-top: 1px solid var(--ion-color-step-200, #e2e8f0);
+        max-height: 200px;
+    }
+
+    .toolbar-actions {
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .toolbar-actions ion-button {
+        width: 100%;
+    }
+
+    .plant-canvas-container {
+        gap: 8px;
+    }
+}
+
+@media (max-width: 480px) {
+    .device-palette {
+        max-height: 100px;
+    }
+
+    .device-properties {
+        max-height: 160px;
+    }
 }

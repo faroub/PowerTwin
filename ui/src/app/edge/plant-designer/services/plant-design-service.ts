@@ -2,6 +2,8 @@ import { Injectable, signal, WritableSignal } from "@angular/core";
 import { JsonUtils } from "src/app/shared/utils/json/json-utils";
 import {
     PlantDesign,
+    PlantDevice,
+    DeployStatus,
     DeviceType,
     createEmptyPlantDesign,
     createDevice,
@@ -57,6 +59,34 @@ export class PlantDesignService {
             devices: this.currentDesign().devices.map((d) =>
                 d.id === deviceId ? { ...d, ...updates } : d,
             ),
+            updatedAt: new Date().toISOString(),
+        });
+    }
+
+    public setDeployStatus(deviceId: string, status: DeployStatus, error: string | null = null): void {
+        this.currentDesign.set({
+            ...this.currentDesign(),
+            devices: this.currentDesign().devices.map((d) =>
+                d.id === deviceId ? { ...d, deployStatus: status, deployError: error } : d,
+            ),
+            updatedAt: new Date().toISOString(),
+        });
+    }
+
+    public setComponentId(deviceId: string, componentId: string): void {
+        this.currentDesign.set({
+            ...this.currentDesign(),
+            devices: this.currentDesign().devices.map((d) =>
+                d.id === deviceId ? { ...d, componentId } : d,
+            ),
+            updatedAt: new Date().toISOString(),
+        });
+    }
+
+    public setAllDeployStatus(status: DeployStatus): void {
+        this.currentDesign.set({
+            ...this.currentDesign(),
+            devices: this.currentDesign().devices.map((d) => ({ ...d, deployStatus: status, deployError: null })),
             updatedAt: new Date().toISOString(),
         });
     }

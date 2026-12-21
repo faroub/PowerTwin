@@ -6,6 +6,15 @@ import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/upd
 import { PlantDesign, PlantDevice, DeviceType, getDeviceTypeInfo } from "../models/plant-design";
 
 /**
+ * Result of {@link EdgeDeployService.deployRequests}: the JSON-RPC requests to send
+ * plus a mapping from device ID to the Edge component ID that will be created for it.
+ */
+export interface DeployResult {
+    readonly requests: JsonrpcRequest[];
+    readonly deviceComponentIds: ReadonlyMap<string, string>;
+}
+
+/**
  * Maps a PlantDesign to OpenEMS Edge component configurations.
  *
  * Each device type is translated into one or more Edge OSGi component
@@ -27,9 +36,9 @@ export class EdgeDeployService {
      * target device's component ID.
      *
      * @param design The plant design to deploy
-     * @returns JSON-RPC requests to deploy the design
+     * @returns JSON-RPC requests to deploy the design, plus device-to-component ID mapping
      */
-    public deployRequests(design: PlantDesign): JsonrpcRequest[] {
+    public deployRequests(design: PlantDesign): DeployResult {
         const requests: JsonrpcRequest[] = [];
         const deviceComponentIds = new Map<string, string>();
 
@@ -77,6 +86,18 @@ export class EdgeDeployService {
             );
         }
 
+        return { requests, deviceComponentIds };
+    }
+
+    /**
+     * Generates deleteComponentConfig requests for all deployed component IDs.
+     * Used for rollback when a deploy fails partway through.
+     */
+    public rollbackRequests(deviceComponentIds: ReadonlyMap<string, string>): JsonrpcRequest[] {
+        const requests: JsonrpcRequest[] = [];
+        for (const componentId of deviceComponentIds.values()) {
+            requests.push(new DeleteComponentConfigRequest({ componentId }));
+        }
         return requests;
     }
 

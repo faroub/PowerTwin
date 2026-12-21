@@ -1122,6 +1122,8 @@
   "PLANT_DESIGN": {
     "TITLE": "Plant Designer",
     "DEPLOY_TO_EDGE": "Deploy to Edge",
+    "DEPLOYING": "Deploying...",
+    "DEPLOYED": "Deployed",
     "DEVICES": "Devices",
     "NO_EDGE_SELECTED": "No Edge selected. Please select an Edge first.",
     "DEPLOY_FAILED": "Failed to deploy plant design.",
@@ -1131,6 +1133,13 @@
     "VENDOR": "Vendor",
     "MODEL": "Model",
     "POSITION": "Position",
-    "DELETE_DEVICE": "Delete Device"
+    "DELETE_DEVICE": "Delete Device",
+    "DELETE_CONFIRM_TITLE": "Delete Device",
+    "DELETE_CONFIRM_MESSAGE": "Are you sure you want to delete this device?",
+    "CANCEL": "Cancel",
+    "DELETE": "Delete",
+    "SELECT_ALL": "Select All",
+    "SELECT_NONE": "Select None",
+    "ERROR_INVALID_NUMBER": "Please enter a valid number"
   }
 }

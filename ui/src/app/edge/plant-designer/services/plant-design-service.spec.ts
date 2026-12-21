@@ -255,4 +255,78 @@ describe("PlantDesignService", () => {
             expect(revokeSpy).toHaveBeenCalledWith("blob:url");
         });
     });
+
+    describe("#setDeployStatus", () => {
+        beforeEach(() => {
+            service.addDevice(DeviceType.BATTERY, 0, 0);
+        });
+
+        it("should set the deploy status and error for a device", () => {
+            service.setDeployStatus("battery-1", "failed", "Something went wrong");
+            const device = service.getDesign().devices[0];
+            expect(device.deployStatus).toEqual("failed");
+            expect(device.deployError).toEqual("Something went wrong");
+        });
+
+        it("should clear the error when status is not failed", () => {
+            service.setDeployStatus("battery-1", "failed", "Something went wrong");
+            service.setDeployStatus("battery-1", "success");
+            const device = service.getDesign().devices[0];
+            expect(device.deployStatus).toEqual("success");
+            expect(device.deployError).toBeNull();
+        });
+
+        it("should not throw when setting status on a non-existent device", () => {
+            expect(() => service.setDeployStatus("non-existent", "success")).not.toThrow();
+        });
+
+        it("should update updatedAt", () => {
+            const before = service.getDesign().updatedAt;
+            service.setDeployStatus("battery-1", "success");
+            const after = service.getDesign().updatedAt;
+            expect(after).toBeGreaterThanOrEqual(before);
+        });
+    });
+
+    describe("#setComponentId", () => {
+        beforeEach(() => {
+            service.addDevice(DeviceType.BATTERY, 0, 0);
+        });
+
+        it("should set the component id for a device", () => {
+            service.setComponentId("battery-1", "ess0");
+            const device = service.getDesign().devices[0];
+            expect(device.componentId).toEqual("ess0");
+        });
+
+        it("should update updatedAt", () => {
+            const before = service.getDesign().updatedAt;
+            service.setComponentId("battery-1", "ess0");
+            const after = service.getDesign().updatedAt;
+            expect(after).toBeGreaterThanOrEqual(before);
+        });
+    });
+
+    describe("#setAllDeployStatus", () => {
+        beforeEach(() => {
+            service.addDevice(DeviceType.BATTERY, 0, 0);
+            service.addDevice(DeviceType.POI, 100, 100);
+        });
+
+        it("should set the deploy status for all devices", () => {
+            service.setAllDeployStatus("deploying");
+            const design = service.getDesign();
+            expect(design.devices[0].deployStatus).toEqual("deploying");
+            expect(design.devices[1].deployStatus).toEqual("deploying");
+            expect(design.devices[0].deployError).toBeNull();
+            expect(design.devices[1].deployError).toBeNull();
+        });
+
+        it("should update updatedAt", () => {
+            const before = service.getDesign().updatedAt;
+            service.setAllDeployStatus("success");
+            const after = service.getDesign().updatedAt;
+            expect(after).toBeGreaterThanOrEqual(before);
+        });
+    });
 });

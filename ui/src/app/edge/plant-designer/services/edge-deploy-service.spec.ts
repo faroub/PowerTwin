@@ -1,4 +1,5 @@
 import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
+import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
 import {
     PlantDesign,
@@ -154,6 +155,19 @@ describe("EdgeDeployService", () => {
             expect(createReq.params.properties).toContainEqual({ name: "capacity", value: 50000 });
             expect(createReq.params.properties).toContainEqual({ name: "maxPower", value: 25000 });
         });
+
+        it("should return a device-to-component id mapping", () => {
+            const design: PlantDesign = {
+                ...createEmptyPlantDesign("Mapping"),
+                devices: [
+                    createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                    createDevice("poi-1", DeviceType.POI, 100, 100),
+                ],
+            };
+            const result = service.deployRequests(design);
+            expect(result.deviceComponentIds.get("bat-1")).toEqual("ess0");
+            expect(result.deviceComponentIds.get("poi-1")).toEqual("meter0");
+        });
     });
 
     describe("#deleteRequest", () => {
@@ -161,6 +175,24 @@ describe("EdgeDeployService", () => {
             const request = service.deleteRequest("ess0");
             expect(request.method).toEqual("deleteComponentConfig");
             expect((request as any).params.componentId).toEqual("ess0");
+        });
+    });
+
+    describe("#rollbackRequests", () => {
+        it("should create a deleteComponentConfig request for each component id", () => {
+            const deviceComponentIds = new Map<string, string>([
+                ["bat-1", "ess0"],
+                ["poi-1", "meter0"],
+            ]);
+            const requests = service.rollbackRequests(deviceComponentIds);
+            expect(requests).toHaveLength(2);
+            expect((requests[0] as DeleteComponentConfigRequest).params.componentId).toEqual("ess0");
+            expect((requests[1] as DeleteComponentConfigRequest).params.componentId).toEqual("meter0");
+        });
+
+        it("should return an empty array for an empty mapping", () => {
+            const requests = service.rollbackRequests(new Map<string, string>());
+            expect(requests).toEqual([]);
         });
     });
 });

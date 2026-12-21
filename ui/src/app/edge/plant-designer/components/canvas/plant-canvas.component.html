@@ -4,10 +4,41 @@
     <!-- Toolbar -->
     <div class="toolbar">
       <h2>{{ "PLANT_DESIGN.TITLE" | translate }}</h2>
-      <ion-button color="primary" (click)="deployToEdge()" [disabled]="design().devices.length === 0">
-        <ion-icon slot="start" name="rocket"></ion-icon>
-        {{ "PLANT_DESIGN.DEPLOY_TO_EDGE" | translate }}
-      </ion-button>
+      <div class="toolbar-actions">
+        <ion-button
+          expand="block"
+          fill="outline"
+          size="small"
+          (click)="selectNone()"
+          [disabled]="selectedDeviceIds().size === 0"
+        >
+          <ion-icon slot="start" name="hand-left-outline"></ion-icon>
+          {{ "PLANT_DESIGN.SELECT_NONE" | translate }}
+        </ion-button>
+        <ion-button
+          expand="block"
+          fill="outline"
+          size="small"
+          (click)="selectAll()"
+          [disabled]="design().devices.length === 0"
+        >
+          <ion-icon slot="start" name="hand-right-outline"></ion-icon>
+          {{ "PLANT_DESIGN.SELECT_ALL" | translate }}
+        </ion-button>
+        <ion-button
+          color="primary"
+          (click)="deployToEdge()"
+          [disabled]="design().devices.length === 0 || isDeploying()"
+        >
+          <ion-icon slot="start" name="rocket"></ion-icon>
+          @if (isDeploying()) {
+            <ion-spinner name="crescent" slot="start" size="small"></ion-spinner>
+            {{ "PLANT_DESIGN.DEPLOYING" | translate }}
+          } @else {
+            {{ "PLANT_DESIGN.DEPLOY_TO_EDGE" | translate }}
+          }
+        </ion-button>
+      </div>
     </div>
 
     <!-- Canvas + Palette + Properties -->
@@ -31,7 +62,13 @@
       </div>
 
       <!-- SVG Canvas -->
-      <div class="canvas-viewport" (mousedown)="onCanvasClick()" (mousemove)="onMouseMove($event)" (mouseup)="onDeviceMouseUp($event)">
+      <div
+        class="canvas-viewport"
+        (mousedown)="onCanvasClick()"
+        (mousemove)="onMouseMove($event)"
+        (mouseup)="onDeviceMouseUp($event)"
+        (contextmenu)="onContextMenu($event, null)"
+      >
         <svg
           [attr.width]="svgWidth"
           [attr.height]="svgHeight"
@@ -57,6 +94,7 @@
               stroke-dasharray="6,4"
               (mouseenter)="hoveredConnection.set({ source: conn.sourceDeviceId, target: conn.targetDeviceId })"
               (mouseleave)="hoveredConnection.set(null)"
+              (click)="onEditConnectionLabel(conn.id, $event)"
               class="connection-line"
             />
           }
@@ -67,9 +105,13 @@
               class="device-node"
               [class.selected]="isDeviceSelected(device.id)"
               [class.connecting]="isConnecting && connectionSourceDeviceId === device.id"
+              [class.deploy-success]="getDeviceDeployStatus(device.id) === 'success'"
+              [class.deploy-failed]="getDeviceDeployStatus(device.id) === 'failed'"
+              [class.deploying]="getDeviceDeployStatus(device.id) === 'deploying'"
               (mousedown)="onDeviceMouseDown(device.id, $event)"
               (mouseup)="onDeviceMouseUp($event)"
               (click)="onDeviceClick(device.id, $event)"
+              (contextmenu)="onContextMenu($event, device.id)"
             >
               <rect
                 [attr.x]="device.x"
@@ -110,6 +152,39 @@
               >
                 {{ device.vendor || device.model || "" }}
               </text>
+
+              <!-- Deploy status indicator -->
+              @if (getDeviceDeployStatus(device.id) === 'success') {
+                <circle
+                  [attr.cx]="device.x + device.width - 10"
+                  [attr.cy]="device.y + 14"
+                  r="6"
+                  fill="var(--ion-color-success, #22c55e)"
+                  class="deploy-status-indicator"
+                >
+                  <title>{{ "PLANT_DESIGN.DEPLOYED" | translate }}</title>
+                </circle>
+              } @else if (getDeviceDeployStatus(device.id) === 'failed') {
+                <circle
+                  [attr.cx]="device.x + device.width - 10"
+                  [attr.cy]="device.y + 14"
+                  r="6"
+                  fill="var(--ion-color-danger, #dc2626)"
+                  class="deploy-status-indicator"
+                >
+                  <title>{{ getDeviceDeployError(device.id) ?? "PLANT_DESIGN.DEPLOY_FAILED" | translate }}</title>
+                </circle>
+              } @else if (getDeviceDeployStatus(device.id) === 'deploying') {
+                <circle
+                  [attr.cx]="device.x + device.width - 10"
+                  [attr.cy]="device.y + 14"
+                  r="6"
+                  fill="var(--ion-color-warning, #fbbf24)"
+                  class="deploy-status-indicator"
+                >
+                  <title>{{ "PLANT_DESIGN.DEPLOYING" | translate }}</title>
+                </circle>
+              }
 
               <!-- Connection ports -->
               <circle
@@ -182,6 +257,30 @@
             />
           }
         </svg>
+
+        <!-- Context Menu -->
+        @if (contextMenuPosition() != null) {
+          <div
+            class="context-menu"
+            [style.left.px]="contextMenuPosition()?.x ?? 0"
+            [style.top.px]="contextMenuPosition()?.y ?? 0"
+            (mousedown)="$event.stopPropagation()"
+          >
+            <div class="context-menu-item" (click)="onContextMenuDelete(contextMenuTarget())">
+              <ion-icon slot="start" name="trash"></ion-icon>
+              {{ "PLANT_DESIGN.DELETE_DEVICE" | translate }}
+            </div>
+            <div class="context-menu-divider"></div>
+            <div class="context-menu-item" (click)="onContextMenuSelectAll()">
+              <ion-icon slot="start" name="checkmark-all"></ion-icon>
+              {{ "PLANT_DESIGN.SELECT_ALL" | translate }}
+            </div>
+            <div class="context-menu-item" (click)="onContextMenuSelectNone()">
+              <ion-icon slot="start" name="checkmark-outline"></ion-icon>
+              {{ "PLANT_DESIGN.SELECT_NONE" | translate }}
+            </div>
+          </div>
+        }
       </div>
 
       <!-- Device Properties -->
@@ -210,7 +309,14 @@
                 @for (propValue of device.properties | keyvalue; track propValue.key) {
                   <div class="property-item">
                     <label>{{ propValue.key }}</label>
-                    <input [(ngModel)]="device.properties[propValue.key]" />
+                    <input
+                      [(ngModel)]="device.properties[propValue.key]"
+                      type="text"
+                      (change)="onPropertyChange(device.id, propValue.key, $event)"
+                    />
+                    @if (getPropertyError(device.id, propValue.key) != null) {
+                      <span class="property-error">{{ getPropertyError(device.id, propValue.key) }}</span>
+                    }
                   </div>
                 }
                 <ion-button

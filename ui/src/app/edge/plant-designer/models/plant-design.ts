@@ -7,6 +7,8 @@ export interface PlantDesign {
     readonly updatedAt: string;
 }
 
+export type DeployStatus = "idle" | "deploying" | "success" | "failed";
+
 export interface PlantDevice {
     readonly id: string;
     readonly type: DeviceType;
@@ -18,6 +20,9 @@ export interface PlantDevice {
     readonly height: number;
     readonly properties: { [key: string]: string | number | boolean };
     readonly connectedDeviceIds: string[];
+    readonly componentId: string | null;
+    readonly deployStatus: DeployStatus;
+    readonly deployError: string | null;
 }
 
 export interface PlantConnection {
@@ -190,6 +195,9 @@ export function createDevice(
         height: info.height,
         properties: { ...info.defaultProperties },
         connectedDeviceIds: [],
+        componentId: null,
+        deployStatus: "idle",
+        deployError: null,
     };
 }
 
