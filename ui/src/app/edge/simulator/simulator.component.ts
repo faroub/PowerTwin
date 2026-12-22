@@ -1,10 +1,11 @@
-import { ChangeDetectionStrategy, Component, effect, inject, OnDestroy, OnInit, signal, WritableSignal } from "@angular/core";
+import { ChangeDetectionStrategy, Component, effect, inject, OnDestroy, OnInit, signal, WritableSignal, } from "@angular/core";
 import { LiveDataService } from "src/app/edge/live/livedataservice";
 import { SetChannelValueRequest } from "src/app/shared/jsonrpc/request/setChannelValueRequest";
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
 import { Service } from "src/app/shared/service/service";
 import { Websocket } from "src/app/shared/service/websocket";
-import { ChannelAddress, Edge, States } from "src/app/shared/shared";
+import { ChannelAddress, Edge } from "src/app/shared/shared";
+import { States } from "src/app/shared/states/states";
 
 interface TelemetryState {
     essActivePower: number;
@@ -37,14 +38,6 @@ interface ConnectionStatus {
     standalone: false,
 })
 export class SimulatorComponent implements OnInit, OnDestroy {
-    private readonly liveDataService: LiveDataService = inject(LiveDataService);
-    private readonly service: Service = inject(Service);
-    private readonly websocket: Websocket = inject(Websocket);
-
-    private edge: Edge | null = null;
-    private telemetryEffectRef: ReturnType<typeof effect> | null = null;
-    private connectionEffectRef: ReturnType<typeof effect> | null = null;
-
     // Setpoint & Control Signals
     public readonly activePower: WritableSignal<number> = signal(-2500);
     public readonly reactivePower: WritableSignal<number> = signal(1000);
@@ -76,6 +69,14 @@ export class SimulatorComponent implements OnInit, OnDestroy {
     // Error State
     public readonly error: WritableSignal<string | null> = signal(null);
 
+    private readonly liveDataService: LiveDataService = inject(LiveDataService);
+    private readonly service: Service = inject(Service);
+    private readonly websocket: Websocket = inject(Websocket);
+
+    private edge: Edge | null = null;
+    private telemetryEffectRef: ReturnType<typeof effect> | null = null;
+    private connectionEffectRef: ReturnType<typeof effect> | null = null;
+
     private readonly channelsToSubscribe: ChannelAddress[] = [
         ChannelAddress.fromString("_sum/EssActivePower"),
         ChannelAddress.fromString("_sum/EssReactivePower"),
@@ -98,11 +99,21 @@ export class SimulatorComponent implements OnInit, OnDestroy {
             const connected = States.isAtLeast(state, States.AUTHENTICATED);
             const connecting = state === States.WEBSOCKET_CONNECTING || state === States.AUTHENTICATING;
 
+            let label = "Disconnected";
+            let color = "danger";
+            if (connected) {
+                label = "Connected";
+                color = "success";
+            } else if (connecting) {
+                label = "Connecting…";
+                color = "warning";
+            }
+
             this.connectionStatus.set({
                 connected,
                 connecting,
-                label: connected ? "Connected" : connecting ? "Connecting…" : "Disconnected",
-                color: connected ? "success" : connecting ? "warning" : "danger",
+                label,
+                color,
             });
         });
 
