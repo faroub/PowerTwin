@@ -1,24 +1,19 @@
-import { Injectable, signal, WritableSignal } from "@angular/core";
+import { Injectable, signal, Signal } from "@angular/core";
 import { JsonUtils } from "src/app/shared/utils/json/json-utils";
-import {
-    PlantDesign,
-    PlantDevice,
-    DeployStatus,
-    DeviceType,
-    createEmptyPlantDesign,
-    createDevice,
-    createConnection,
-} from "../models/plant-design";
+import { PlantDesign, PlantDevice, DeployStatus, DeviceType, createEmptyPlantDesign, createDevice, createConnection, } from "../models/plant-design";
 
 /**
- * Service for saving, loading, and managing plant designs.
- * Designs are persisted as JSON files via the browser's file API.
+ * Service for saving, loading, and managing plant designs. Designs are persisted as JSON files via the browser's file
+ * API.
  */
 @Injectable({ providedIn: "root" })
 export class PlantDesignService {
-    private readonly currentDesign: WritableSignal<PlantDesign> = signal(
-        createEmptyPlantDesign("New Plant"),
-    );
+    private readonly currentDesign = signal<PlantDesign>(createEmptyPlantDesign("New Plant"));
+
+    /** The current design as a read-only signal. */
+    public get design(): Signal<PlantDesign> {
+        return this.currentDesign;
+    }
 
     public getDesign(): PlantDesign {
         return this.currentDesign();
@@ -32,9 +27,9 @@ export class PlantDesignService {
         this.currentDesign.set(createEmptyPlantDesign(name));
     }
 
-    public addDevice(type: string, x: number, y: number): void {
+    public addDevice(type: DeviceType, x: number, y: number): void {
         const id = this.generateDeviceId(type);
-        const device = createDevice(id, type as DeviceType, x, y);
+        const device = createDevice(id, type, x, y);
         this.currentDesign.set({
             ...this.currentDesign(),
             devices: [...this.currentDesign().devices, device],
@@ -56,9 +51,15 @@ export class PlantDesignService {
     public updateDevice(deviceId: string, updates: Partial<PlantDevice>): void {
         this.currentDesign.set({
             ...this.currentDesign(),
-            devices: this.currentDesign().devices.map((d) =>
-                d.id === deviceId ? { ...d, ...updates } : d,
-            ),
+            devices: this.currentDesign().devices.map((d) => (d.id === deviceId ? { ...d, ...updates } : d)),
+            updatedAt: new Date().toISOString(),
+        });
+    }
+
+    public updateConnectionLabel(connectionId: string, label: string): void {
+        this.currentDesign.set({
+            ...this.currentDesign(),
+            connections: this.currentDesign().connections.map((c) => (c.id === connectionId ? { ...c, label } : c)),
             updatedAt: new Date().toISOString(),
         });
     }
@@ -76,23 +77,21 @@ export class PlantDesignService {
     public setComponentId(deviceId: string, componentId: string): void {
         this.currentDesign.set({
             ...this.currentDesign(),
-            devices: this.currentDesign().devices.map((d) =>
-                d.id === deviceId ? { ...d, componentId } : d,
-            ),
+            devices: this.currentDesign().devices.map((d) => (d.id === deviceId ? { ...d, componentId } : d)),
             updatedAt: new Date().toISOString(),
         });
     }
 
-    public setAllDeployStatus(status: DeployStatus): void {
+    public setAllDeployStatus(status: DeployStatus, error: string | null = null): void {
         this.currentDesign.set({
             ...this.currentDesign(),
-            devices: this.currentDesign().devices.map((d) => ({ ...d, deployStatus: status, deployError: null })),
+            devices: this.currentDesign().devices.map((d) => ({ ...d, deployStatus: status, deployError: error })),
             updatedAt: new Date().toISOString(),
         });
     }
 
     public addConnection(sourceDeviceId: string, targetDeviceId: string): void {
-        const id = `conn-${this.currentDesign().connections.length + 1}`;
+        const id = this.generateConnectionId();
         const connection = createConnection(id, sourceDeviceId, targetDeviceId, "");
         this.currentDesign.set({
             ...this.currentDesign(),
@@ -148,19 +147,37 @@ export class PlantDesignService {
         URL.revokeObjectURL(url);
     }
 
-    private generateDeviceId(type: string): string {
-        const existing = this.currentDesign().devices.filter((d) => d.type === type).length;
-        return `${type}-${existing + 1}`;
+    private generateDeviceId(type: DeviceType): string {
+        const maxIndex = this.maxIdIndex(
+            this.currentDesign()
+                .devices.filter((d) => d.type === type)
+                .map((d) => d.id),
+        );
+        return `${type}-${maxIndex + 1}`;
+    }
+
+    private generateConnectionId(): string {
+        const maxIndex = this.maxIdIndex(this.currentDesign().connections.map((c) => c.id));
+        return `conn-${maxIndex + 1}`;
+    }
+
+    /**
+     * Extracts the highest numeric suffix (e.g. "battery-2" -> 2) from the given IDs, so that new IDs stay unique even
+     * after elements were removed.
+     */
+    private maxIdIndex(ids: readonly string[]): number {
+        let max = 0;
+        for (const id of ids) {
+            const match = /(\d+)$/.exec(id)?.[1];
+            if (match != null) {
+                max = Math.max(max, Number(match));
+            }
+        }
+        return max;
     }
 
     private isValidPlantDesign(obj: unknown): obj is PlantDesign {
         const d = obj as PlantDesign;
-        return (
-            d != null &&
-            typeof d.name === "string" &&
-            Array.isArray(d.devices) &&
-            Array.isArray(d.connections)
-        );
+        return d != null && typeof d.name === "string" && Array.isArray(d.devices) && Array.isArray(d.connections);
     }
 }
-

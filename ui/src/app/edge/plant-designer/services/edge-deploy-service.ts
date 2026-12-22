@@ -5,113 +5,122 @@ import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/del
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
 import { PlantDesign, PlantDevice, DeviceType, getDeviceTypeInfo } from "../models/plant-design";
 
+/** Device properties whose value references another device of the design. */
+const REFERENCE_PROPERTIES = ["ess.id", "meter_id", "ess_id"];
+
+/** One request to send to the Edge plus the Edge component ID it refers to. */
+export interface DeployEntry {
+    readonly request: JsonrpcRequest;
+    readonly componentId: string;
+}
+
 /**
- * Result of {@link EdgeDeployService.deployRequests}: the JSON-RPC requests to send
- * plus a mapping from device ID to the Edge component ID that will be created for it.
+ * Result of {@link EdgeDeployService.deployRequests}: the JSON-RPC requests to send, plus a mapping from device ID to
+ * the Edge component ID used for it.
  */
 export interface DeployResult {
-    readonly requests: JsonrpcRequest[];
+    readonly entries: readonly DeployEntry[];
     readonly deviceComponentIds: ReadonlyMap<string, string>;
 }
 
 /**
  * Maps a PlantDesign to OpenEMS Edge component configurations.
  *
- * Each device type is translated into one or more Edge OSGi component
- * configurations (factory PIDs + properties). The resulting JSON-RPC
- * requests (createComponentConfig / updateComponentConfig /
- * deleteComponentConfig) can be sent to the Edge via the Websocket service.
+ * Each device type is translated into one Edge OSGi component configuration (factory PID + properties). Devices that
+ * already have a component ID from a previous deployment are updated instead of re-created. The resulting JSON-RPC
+ * requests (createComponentConfig / updateComponentConfig) can be sent to the Edge via the Websocket service.
  */
 @Injectable({ providedIn: "root" })
 export class EdgeDeployService {
-    private nextComponentIndex = 0;
-
     /**
-     * Converts a PlantDesign into a list of JSON-RPC requests that create or
-     * update Edge components to match the design.
+     * Converts a PlantDesign into a list of JSON-RPC requests that create or update Edge components to match the
+     * design.
      *
-     * Devices that map to an Edge factory PID generate a createComponentConfig
-     * request. Controller devices (L1/L2) additionally reference other devices
-     * via their properties (e.g. ess.id, meter_id) which are resolved to the
-     * target device's component ID.
+     * Component IDs are derived deterministically from the device IDs, so a repeated deployment updates the same
+     * components instead of creating duplicates. Device references in controller properties (e.g. ess.id) are resolved
+     * to the referenced device's component ID; references to devices without an Edge mapping are rejected with an
+     * error.
      *
      * @param design The plant design to deploy
      * @returns JSON-RPC requests to deploy the design, plus device-to-component ID mapping
+     * @throws Error if a controller property references a device that has no Edge component
      */
     public deployRequests(design: PlantDesign): DeployResult {
-        const requests: JsonrpcRequest[] = [];
-        const deviceComponentIds = new Map<string, string>();
+        const deviceComponentIds = this.buildComponentIdMap(design);
+        const entries: DeployEntry[] = [];
 
-        // First pass: create components for all devices that map to a factory
-        for (const device of design.devices) {
-            const info = getDeviceTypeInfo(device.type);
-            if (info.edgeFactoryPid == null) {
-                continue;
-            }
-
-            const componentId = this.generateComponentId(device.type);
-            deviceComponentIds.set(device.id, componentId);
-
-            const properties = this.buildComponentProperties(device, deviceComponentIds);
-            requests.push(
-                new CreateComponentConfigRequest({
-                    factoryPid: info.edgeFactoryPid,
-                    properties: [
-                        { name: "id", value: componentId },
-                        ...Object.entries(properties).map(([name, value]) => ({ name, value })),
-                    ],
-                }),
-            );
-        }
-
-        // Second pass: update components for devices whose properties reference
-        // other devices (e.g. controller L1/L2 referencing battery/meter IDs)
         for (const device of design.devices) {
             const componentId = deviceComponentIds.get(device.id);
             if (componentId == null) {
                 continue;
             }
-
-            const info = getDeviceTypeInfo(device.type);
-            if (info.edgeFactoryPid == null) {
+            const factoryPid = getDeviceTypeInfo(device.type).edgeFactoryPid;
+            // The map only contains devices with a factory PID
+            if (factoryPid == null) {
                 continue;
             }
+            const properties = this.buildComponentProperties(device, design, deviceComponentIds);
 
-            const properties = this.buildComponentProperties(device, deviceComponentIds);
-            requests.push(
-                new UpdateComponentConfigRequest({
+            if (device.componentId != null) {
+                entries.push({
+                    request: new UpdateComponentConfigRequest({
+                        componentId,
+                        properties: Object.entries(properties).map(([name, value]) => ({ name, value })),
+                    }),
                     componentId,
-                    properties: Object.entries(properties).map(([name, value]) => ({ name, value })),
-                }),
-            );
+                });
+            } else {
+                entries.push({
+                    request: new CreateComponentConfigRequest({
+                        factoryPid,
+                        properties: [
+                            { name: "id", value: componentId },
+                            ...Object.entries(properties).map(([name, value]) => ({ name, value })),
+                        ],
+                    }),
+                    componentId,
+                });
+            }
         }
 
-        return { requests, deviceComponentIds };
+        return { entries, deviceComponentIds };
     }
 
     /**
-     * Generates deleteComponentConfig requests for all deployed component IDs.
-     * Used for rollback when a deploy fails partway through.
+     * Generates deleteComponentConfig requests for the given component IDs. Used for rollback of components that were
+     * actually created before a deploy failed.
      */
-    public rollbackRequests(deviceComponentIds: ReadonlyMap<string, string>): JsonrpcRequest[] {
-        const requests: JsonrpcRequest[] = [];
-        for (const componentId of deviceComponentIds.values()) {
-            requests.push(new DeleteComponentConfigRequest({ componentId }));
-        }
-        return requests;
+    public rollbackRequests(componentIds: readonly string[]): JsonrpcRequest[] {
+        return componentIds.map((componentId) => new DeleteComponentConfigRequest({ componentId }));
     }
 
-    /**
-     * Generates a deleteComponentConfig request for a given component ID.
-     */
+    /** Generates a deleteComponentConfig request for a given component ID. */
     public deleteRequest(componentId: string): JsonrpcRequest {
         return new DeleteComponentConfigRequest({ componentId });
     }
 
-    private generateComponentId(type: DeviceType): string {
-        const prefix = this.getComponentPrefix(type);
-        const index = this.nextComponentIndex++;
-        return `${prefix}${index}`;
+    /**
+     * Maps every device with an Edge factory PID to a component ID. Existing component IDs from previous deployments
+     * are kept.
+     */
+    private buildComponentIdMap(design: PlantDesign): Map<string, string> {
+        const deviceComponentIds = new Map<string, string>();
+        let fallbackIndex = 0;
+        for (const device of design.devices) {
+            const info = getDeviceTypeInfo(device.type);
+            if (info.edgeFactoryPid == null) {
+                continue;
+            }
+            deviceComponentIds.set(device.id, device.componentId ?? this.generateComponentId(device, fallbackIndex++));
+        }
+        return deviceComponentIds;
+    }
+
+    private generateComponentId(device: PlantDevice, fallbackIndex: number): string {
+        const prefix = this.getComponentPrefix(device.type);
+        const suffix = /(\d+)$/.exec(device.id)?.[1];
+        const index = suffix != null ? Number(suffix) - 1 : fallbackIndex;
+        return `${prefix}${Math.max(0, index)}`;
     }
 
     private getComponentPrefix(type: DeviceType): string {
@@ -141,15 +150,22 @@ export class EdgeDeployService {
 
     private buildComponentProperties(
         device: PlantDevice,
-        deviceComponentIds: Map<string, string>,
+        design: PlantDesign,
+        deviceComponentIds: ReadonlyMap<string, string>,
     ): { [name: string]: string | number | boolean } {
         const properties: { [name: string]: string | number | boolean } = {};
 
         for (const [name, value] of Object.entries(device.properties)) {
-            // Resolve device ID references (e.g. "ess.id" pointing to another device)
-            if (name === "ess.id" || name === "meter_id" || name === "ess_id") {
-                const refDeviceId = String(value);
-                const resolvedComponentId = deviceComponentIds.get(refDeviceId);
+            // Resolve references to other devices of the design (e.g. "ess.id")
+            if (REFERENCE_PROPERTIES.includes(name)) {
+                const reference = String(value);
+                const isDesignDevice = design.devices.some((d) => d.id === reference);
+                const resolvedComponentId = deviceComponentIds.get(reference);
+                if (isDesignDevice && resolvedComponentId == null) {
+                    throw new Error(
+                        `Device "${device.id}" references device "${reference}", which has no Edge component`,
+                    );
+                }
                 if (resolvedComponentId != null) {
                     properties[name] = resolvedComponentId;
                     continue;

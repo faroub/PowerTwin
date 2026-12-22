@@ -15,6 +15,7 @@ import { UserService } from "./shared/service/user.service";
 import { Service, UserPermission, Websocket } from "./shared/shared";
 import { TutorialTargetId } from "./shared/tour/tutorial-target-id";
 import { Language } from "./shared/type/language";
+import { Role } from "./shared/type/role";
 
 @Component({
     selector: "app-root",
@@ -49,6 +50,15 @@ export class AppComponent implements OnInit, OnDestroy {
             return false;
         }
         return UserPermission.isUserAllowedToSeeDashboard(user);
+    });
+
+    // Deploying plant designs modifies Edge component configurations
+    private readonly isUserAllowedToUsePlantDesigner = computed(() => {
+        const user = this.userService.currentUser();
+        if (user === null) {
+            return false;
+        }
+        return (user.isAtLeast(Role.INSTALLER) || user.settings.isServiceUser) ?? false;
     });
 
     constructor(

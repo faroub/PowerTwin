@@ -1,35 +1,18 @@
 <ion-content class="ion-padding">
   <div class="plant-canvas-container">
-
     <!-- Toolbar -->
     <div class="toolbar">
       <h2>{{ "PLANT_DESIGN.TITLE" | translate }}</h2>
       <div class="toolbar-actions">
-        <ion-button
-          expand="block"
-          fill="outline"
-          size="small"
-          (click)="selectNone()"
-          [disabled]="selectedDeviceIds().size === 0"
-        >
+        <ion-button expand="block" fill="outline" size="small" (click)="selectNone()" [disabled]="selectedDeviceIds().size === 0">
           <ion-icon slot="start" name="hand-left-outline"></ion-icon>
           {{ "PLANT_DESIGN.SELECT_NONE" | translate }}
         </ion-button>
-        <ion-button
-          expand="block"
-          fill="outline"
-          size="small"
-          (click)="selectAll()"
-          [disabled]="design().devices.length === 0"
-        >
+        <ion-button expand="block" fill="outline" size="small" (click)="selectAll()" [disabled]="design().devices.length === 0">
           <ion-icon slot="start" name="hand-right-outline"></ion-icon>
           {{ "PLANT_DESIGN.SELECT_ALL" | translate }}
         </ion-button>
-        <ion-button
-          color="primary"
-          (click)="deployToEdge()"
-          [disabled]="design().devices.length === 0 || isDeploying()"
-        >
+        <ion-button color="primary" (click)="deployToEdge()" [disabled]="design().devices.length === 0 || isDeploying()">
           <ion-icon slot="start" name="rocket"></ion-icon>
           @if (isDeploying()) {
             <ion-spinner name="crescent" slot="start" size="small"></ion-spinner>
@@ -43,18 +26,11 @@
 
     <!-- Canvas + Palette + Properties -->
     <div class="canvas-wrapper">
-
       <!-- Device Palette -->
       <div class="device-palette">
         <h3>{{ "PLANT_DESIGN.DEVICES" | translate }}</h3>
         @for (deviceType of deviceTypes; track deviceType.type) {
-          <ion-button
-            expand="block"
-            fill="outline"
-            size="small"
-            color="medium"
-            (click)="onAddDevice(deviceType.type)"
-          >
+          <ion-button expand="block" fill="outline" size="small" color="medium" (click)="onAddDevice(deviceType.type)">
             <ion-icon slot="start" [name]="deviceType.icon"></ion-icon>
             {{ deviceType.label }}
           </ion-button>
@@ -62,18 +38,8 @@
       </div>
 
       <!-- SVG Canvas -->
-      <div
-        class="canvas-viewport"
-        (mousedown)="onCanvasClick()"
-        (mousemove)="onMouseMove($event)"
-        (mouseup)="onDeviceMouseUp($event)"
-        (contextmenu)="onContextMenu($event, null)"
-      >
-        <svg
-          [attr.width]="svgWidth"
-          [attr.height]="svgHeight"
-          class="canvas-svg"
-        >
+      <div class="canvas-viewport" (mousedown)="onCanvasClick()" (mousemove)="onMouseMove($event)" (mouseup)="onDeviceMouseUp($event)" (contextmenu)="onContextMenu($event, null)">
+        <svg #canvasSvg [attr.width]="svgWidth" [attr.height]="svgHeight" class="canvas-svg">
           <!-- Grid background -->
           <defs>
             <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -84,198 +50,68 @@
 
           <!-- Connection lines -->
           @for (conn of connectionsWithPoints; track conn.id) {
-            <line
-              [attr.x1]="conn.x1"
-              [attr.y1]="conn.y1"
-              [attr.x2]="conn.x2"
-              [attr.y2]="conn.y2"
-              stroke="var(--ion-color-step-500, #94a3b8)"
-              stroke-width="2"
-              stroke-dasharray="6,4"
-              (mouseenter)="hoveredConnection.set({ source: conn.sourceDeviceId, target: conn.targetDeviceId })"
-              (mouseleave)="hoveredConnection.set(null)"
-              (click)="onEditConnectionLabel(conn.id, $event)"
-              class="connection-line"
-            />
+            <line [attr.x1]="conn.x1" [attr.y1]="conn.y1" [attr.x2]="conn.x2" [attr.y2]="conn.y2" stroke="var(--ion-color-step-500, #94a3b8)" stroke-width="2" stroke-dasharray="6,4" (mouseenter)="hoveredConnection.set({ source: conn.sourceDeviceId, target: conn.targetDeviceId })" (mouseleave)="hoveredConnection.set(null)" (click)="onEditConnectionLabel(conn.id, $event)" class="connection-line" />
           }
 
           <!-- Device nodes -->
           @for (device of design().devices; track device.id) {
-            <g
-              class="device-node"
-              [class.selected]="isDeviceSelected(device.id)"
-              [class.connecting]="isConnecting && connectionSourceDeviceId === device.id"
-              [class.deploy-success]="getDeviceDeployStatus(device.id) === 'success'"
-              [class.deploy-failed]="getDeviceDeployStatus(device.id) === 'failed'"
-              [class.deploying]="getDeviceDeployStatus(device.id) === 'deploying'"
-              (mousedown)="onDeviceMouseDown(device.id, $event)"
-              (mouseup)="onDeviceMouseUp($event)"
-              (click)="onDeviceClick(device.id, $event)"
-              (contextmenu)="onContextMenu($event, device.id)"
-            >
-              <rect
-                [attr.x]="device.x"
-                [attr.y]="device.y"
-                [attr.width]="device.width"
-                [attr.height]="device.height"
-                rx="12"
-                ry="12"
-                fill="var(--ion-color-step-100, #f8fafc)"
-                stroke="var(--ion-color-step-600, #64748b)"
-                stroke-width="2"
-              />
-              <circle
-                [attr.cx]="device.x + device.width / 2"
-                [attr.cy]="device.y + device.height / 2"
-                r="14"
-                [attr.fill]="getDeviceInfo(device.type).color"
-                class="device-icon-bg"
-              />
-              <text
-                [attr.x]="device.x + device.width / 2"
-                [attr.y]="device.y + device.height / 2 - 6"
-                text-anchor="middle"
-                font-size="11"
-                font-weight="bold"
-                fill="var(--ion-color-step-900, #0f172a)"
-                class="device-label"
-              >
+            <g class="device-node" [attr.data-device-id]="device.id" [class.selected]="isDeviceSelected(device.id)" [class.connecting]="isConnecting && connectionSourceDeviceId === device.id" [class.deploy-success]="getDeviceDeployStatus(device.id) === 'success'" [class.deploy-failed]="getDeviceDeployStatus(device.id) === 'failed'" [class.deploying]="getDeviceDeployStatus(device.id) === 'deploying'" (mousedown)="onDeviceMouseDown(device.id, $event)" (mouseup)="onDeviceMouseUp($event)" (click)="onDeviceClick(device.id, $event)" (contextmenu)="onContextMenu($event, device.id)">
+              <rect [attr.x]="device.x" [attr.y]="device.y" [attr.width]="device.width" [attr.height]="device.height" rx="12" ry="12" fill="var(--ion-color-step-100, #f8fafc)" stroke="var(--ion-color-step-600, #64748b)" stroke-width="2" />
+              <circle [attr.cx]="device.x + device.width / 2" [attr.cy]="device.y + device.height / 2" r="14" [attr.fill]="getDeviceInfo(device.type).color" class="device-icon-bg" />
+              <text [attr.x]="device.x + device.width / 2" [attr.y]="device.y + device.height / 2 - 6" text-anchor="middle" font-size="11" font-weight="bold" fill="var(--ion-color-step-900, #0f172a)" class="device-label">
                 {{ device.type }}
               </text>
-              <text
-                [attr.x]="device.x + device.width / 2"
-                [attr.y]="device.y + device.height / 2 + 8"
-                text-anchor="middle"
-                font-size="9"
-                fill="var(--ion-color-step-700, #475569)"
-                class="device-subtitle"
-              >
+              <text [attr.x]="device.x + device.width / 2" [attr.y]="device.y + device.height / 2 + 8" text-anchor="middle" font-size="9" fill="var(--ion-color-step-700, #475569)" class="device-subtitle">
                 {{ device.vendor || device.model || "" }}
               </text>
 
               <!-- Deploy status indicator -->
-              @if (getDeviceDeployStatus(device.id) === 'success') {
-                <circle
-                  [attr.cx]="device.x + device.width - 10"
-                  [attr.cy]="device.y + 14"
-                  r="6"
-                  fill="var(--ion-color-success, #22c55e)"
-                  class="deploy-status-indicator"
-                >
+              @if (getDeviceDeployStatus(device.id) === "success") {
+                <circle [attr.cx]="device.x + device.width - 10" [attr.cy]="device.y + 14" r="6" fill="var(--ion-color-success, #22c55e)" class="deploy-status-indicator">
                   <title>{{ "PLANT_DESIGN.DEPLOYED" | translate }}</title>
                 </circle>
-              } @else if (getDeviceDeployStatus(device.id) === 'failed') {
-                <circle
-                  [attr.cx]="device.x + device.width - 10"
-                  [attr.cy]="device.y + 14"
-                  r="6"
-                  fill="var(--ion-color-danger, #dc2626)"
-                  class="deploy-status-indicator"
-                >
+              } @else if (getDeviceDeployStatus(device.id) === "failed") {
+                <circle [attr.cx]="device.x + device.width - 10" [attr.cy]="device.y + 14" r="6" fill="var(--ion-color-danger, #dc2626)" class="deploy-status-indicator">
                   <title>{{ getDeviceDeployError(device.id) ?? "PLANT_DESIGN.DEPLOY_FAILED" | translate }}</title>
                 </circle>
-              } @else if (getDeviceDeployStatus(device.id) === 'deploying') {
-                <circle
-                  [attr.cx]="device.x + device.width - 10"
-                  [attr.cy]="device.y + 14"
-                  r="6"
-                  fill="var(--ion-color-warning, #fbbf24)"
-                  class="deploy-status-indicator"
-                >
+              } @else if (getDeviceDeployStatus(device.id) === "deploying") {
+                <circle [attr.cx]="device.x + device.width - 10" [attr.cy]="device.y + 14" r="6" fill="var(--ion-color-warning, #fbbf24)" class="deploy-status-indicator">
                   <title>{{ "PLANT_DESIGN.DEPLOYING" | translate }}</title>
                 </circle>
               }
 
               <!-- Connection ports -->
-              <circle
-                [attr.cx]="device.x + device.width / 2"
-                [attr.cy]="device.y"
-                r="6"
-                fill="var(--ion-color-step-300, #cbd5e1)"
-                class="port port-top"
-                (mousedown)="onStartConnection(device.id); $event.stopPropagation()"
-              />
-              <circle
-                [attr.cx]="device.x + device.width / 2"
-                [attr.cy]="device.y + device.height"
-                r="6"
-                fill="var(--ion-color-step-300, #cbd5e1)"
-                class="port port-bottom"
-                (mousedown)="onStartConnection(device.id); $event.stopPropagation()"
-              />
-              <circle
-                [attr.cx]="device.x"
-                [attr.cy]="device.y + device.height / 2"
-                r="6"
-                fill="var(--ion-color-step-300, #cbd5e1)"
-                class="port port-left"
-                (mousedown)="onStartConnection(device.id); $event.stopPropagation()"
-              />
-              <circle
-                [attr.cx]="device.x + device.width"
-                [attr.cy]="device.y + device.height / 2"
-                r="6"
-                fill="var(--ion-color-step-300, #cbd5e1)"
-                class="port port-right"
-                (mousedown)="onStartConnection(device.id); $event.stopPropagation()"
-              />
+              <circle [attr.cx]="device.x + device.width / 2" [attr.cy]="device.y" r="6" fill="var(--ion-color-step-300, #cbd5e1)" class="port port-top" (mousedown)="onStartConnection(device.id); $event.stopPropagation()" />
+              <circle [attr.cx]="device.x + device.width / 2" [attr.cy]="device.y + device.height" r="6" fill="var(--ion-color-step-300, #cbd5e1)" class="port port-bottom" (mousedown)="onStartConnection(device.id); $event.stopPropagation()" />
+              <circle [attr.cx]="device.x" [attr.cy]="device.y + device.height / 2" r="6" fill="var(--ion-color-step-300, #cbd5e1)" class="port port-left" (mousedown)="onStartConnection(device.id); $event.stopPropagation()" />
+              <circle [attr.cx]="device.x + device.width" [attr.cy]="device.y + device.height / 2" r="6" fill="var(--ion-color-step-300, #cbd5e1)" class="port port-right" (mousedown)="onStartConnection(device.id); $event.stopPropagation()" />
 
               <!-- Delete button -->
-              <circle
-                [attr.cx]="device.x + device.width - 8"
-                [attr.cy]="device.y + 8"
-                r="8"
-                fill="var(--ion-color-danger, #dc2626)"
-                class="delete-button"
-                (click)="onDeleteDevice(device.id); $event.stopPropagation()"
-              >
-                <text
-                  [attr.x]="device.x + device.width - 8"
-                  [attr.y]="device.y + 11"
-                  text-anchor="middle"
-                  font-size="10"
-                  font-weight="bold"
-                  fill="white"
-                >
-                  ×
-                </text>
+              <circle [attr.cx]="device.x + device.width - 8" [attr.cy]="device.y + 8" r="8" fill="var(--ion-color-danger, #dc2626)" class="delete-button" (click)="onDeleteDevice(device.id); $event.stopPropagation()">
+                <text [attr.x]="device.x + device.width - 8" [attr.y]="device.y + 11" text-anchor="middle" font-size="10" font-weight="bold" fill="white">×</text>
               </circle>
             </g>
           }
 
           <!-- Connection in progress line -->
           @if (isConnecting) {
-            <line
-              [attr.x1]="getConnectionSourceX()"
-              [attr.y1]="getConnectionSourceY()"
-              [attr.x2]="connectionTempX()"
-              [attr.y2]="connectionTempY()"
-              stroke="var(--ion-color-primary, #3b82f6)"
-              stroke-width="3"
-              stroke-dasharray="5,5"
-              class="connection-in-progress"
-            />
+            <line [attr.x1]="getConnectionSourceX()" [attr.y1]="getConnectionSourceY()" [attr.x2]="connectionTempX()" [attr.y2]="connectionTempY()" stroke="var(--ion-color-primary, #3b82f6)" stroke-width="3" stroke-dasharray="5,5" class="connection-in-progress" />
           }
         </svg>
 
         <!-- Context Menu -->
         @if (contextMenuPosition() != null) {
-          <div
-            class="context-menu"
-            [style.left.px]="contextMenuPosition()?.x ?? 0"
-            [style.top.px]="contextMenuPosition()?.y ?? 0"
-            (mousedown)="$event.stopPropagation()"
-          >
-            <div class="context-menu-item" (click)="onContextMenuDelete(contextMenuTarget())">
+          <div class="context-menu" [style.left.px]="contextMenuPosition()?.x ?? 0" [style.top.px]="contextMenuPosition()?.y ?? 0" (mousedown)="$event.stopPropagation()">
+            <div class="context-menu-item" role="button" tabindex="0" (click)="onContextMenuDelete(contextMenuTarget())" (keydown.enter)="onContextMenuDelete(contextMenuTarget())">
               <ion-icon slot="start" name="trash"></ion-icon>
               {{ "PLANT_DESIGN.DELETE_DEVICE" | translate }}
             </div>
             <div class="context-menu-divider"></div>
-            <div class="context-menu-item" (click)="onContextMenuSelectAll()">
+            <div class="context-menu-item" role="button" tabindex="0" (click)="onContextMenuSelectAll()" (keydown.enter)="onContextMenuSelectAll()">
               <ion-icon slot="start" name="checkmark-all"></ion-icon>
               {{ "PLANT_DESIGN.SELECT_ALL" | translate }}
             </div>
-            <div class="context-menu-item" (click)="onContextMenuSelectNone()">
+            <div class="context-menu-item" role="button" tabindex="0" (click)="onContextMenuSelectNone()" (keydown.enter)="onContextMenuSelectNone()">
               <ion-icon slot="start" name="checkmark-outline"></ion-icon>
               {{ "PLANT_DESIGN.SELECT_NONE" | translate }}
             </div>
@@ -296,11 +132,11 @@
                 </div>
                 <div class="property-item">
                   <label>{{ "PLANT_DESIGN.VENDOR" | translate }}</label>
-                  <input [(ngModel)]="device.vendor" />
+                  <input [ngModel]="device.vendor" (ngModelChange)="onVendorChange(device.id, $event)" />
                 </div>
                 <div class="property-item">
                   <label>{{ "PLANT_DESIGN.MODEL" | translate }}</label>
-                  <input [(ngModel)]="device.model" />
+                  <input [ngModel]="device.model" (ngModelChange)="onModelChange(device.id, $event)" />
                 </div>
                 <div class="property-item">
                   <label>{{ "PLANT_DESIGN.POSITION" | translate }}</label>
@@ -309,22 +145,13 @@
                 @for (propValue of device.properties | keyvalue; track propValue.key) {
                   <div class="property-item">
                     <label>{{ propValue.key }}</label>
-                    <input
-                      [(ngModel)]="device.properties[propValue.key]"
-                      type="text"
-                      (change)="onPropertyChange(device.id, propValue.key, $event)"
-                    />
+                    <input [ngModel]="device.properties[propValue.key]" type="text" (change)="onPropertyChange(device.id, propValue.key, $event)" />
                     @if (getPropertyError(device.id, propValue.key) != null) {
                       <span class="property-error">{{ getPropertyError(device.id, propValue.key) }}</span>
                     }
                   </div>
                 }
-                <ion-button
-                  expand="block"
-                  color="danger"
-                  size="small"
-                  (click)="onDeleteDevice(device.id)"
-                >
+                <ion-button expand="block" color="danger" size="small" (click)="onDeleteDevice(device.id)">
                   <ion-icon slot="start" name="trash"></ion-icon>
                   {{ "PLANT_DESIGN.DELETE_DEVICE" | translate }}
                 </ion-button>

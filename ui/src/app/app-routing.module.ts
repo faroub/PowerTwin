@@ -218,11 +218,6 @@ export const routes: Routes = [
         loadChildren: () => import("./edge/simulator/simulator.module").then((m) => m.SimulatorModule),
     },
     {
-        path: "plant-designer",
-        loadChildren: () =>
-            import("./edge/plant-designer/plant-designer.module").then((m) => m.PlantDesignerModule),
-    },
-    {
         path: "dashboard",
         component: Dashboard,
         canActivate: [anyOf(hasUserRole(Role.ADMIN), hasUserSettings(UserSettings.IS_SERVICE_USER))],

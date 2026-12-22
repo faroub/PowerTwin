@@ -49,14 +49,14 @@ The Plant Designer follows a clean separation of concerns across three layers:
 
 1. **User drags devices** from the palette onto the SVG canvas and draws connections between device ports.
 2. **PlantDesignService** holds the reactive design state (`WritableSignal<PlantDesign>`) — every add/remove/update triggers a re-render via Angular signals.
-3. **EdgeDeployService.deployRequests(design)** converts the `PlantDesign` into a list of JSON-RPC requests:
-   - **Pass 1**: `createComponentConfig` for each device that maps to an Edge factory PID (e.g. `Simulator.EssSymmetric.Reacting` for a battery).
-   - **Pass 2**: `updateComponentConfig` to resolve cross-device references (e.g. `ess.id` on a controller pointing to a battery's generated component ID).
-4. **plant-canvas.component.deployToEdge()** sends each request via `websocket.sendRequest()` and shows toast notifications for success/failure.
+3. **EdgeDeployService.deployRequests(design)** converts the `PlantDesign` into one JSON-RPC request per device that maps to an Edge factory PID (e.g. `Simulator.EssSymmetric.Reacting` for a battery):
+   - Component IDs are derived deterministically from the device IDs, so re-deploying a design **updates** the previously created components instead of creating duplicates.
+   - Cross-device references (e.g. `ess.id` on a controller pointing to a battery) are resolved to the referenced device's component ID; references to devices without an Edge mapping are rejected before anything is sent.
+4. **plant-canvas.component.deployToEdge()** sends each request via `websocket.sendRequest()` and shows toast notifications for success/failure. On failure, the components that were already created are deleted again (rollback).
 
 ### Design State Reactivity
 
-`PlantDesignService.currentDesign` is an Angular `WritableSignal`. The canvas component subscribes via `effect()` so that any service-side change (add device, move node, delete connection) immediately updates the SVG without manual change detection.
+`PlantDesignService.currentDesign` is an Angular `WritableSignal`, exposed read-only via the `design` getter. The canvas component binds that same signal, so any service-side change (add device, move node, delete connection) immediately updates the SVG without manual change detection.
 
 ---
 
@@ -81,10 +81,9 @@ ui/src/app/edge/plant-designer/
 
 | Route | Description |
 |-------|-------------|
-| `/plant-designer` | Standalone Plant Designer page |
 | `/device/:edgeId/plant-designer` | Plant Designer within an Edge context (mirrors the Simulator pattern) |
 
-A navigation menu entry `MENU.PLANT_DESIGN` ("Plant Designer") appears under the Edge context in the app sidebar.
+A navigation menu entry `MENU.PLANT_DESIGN` ("Plant Designer") appears under the Edge context in the app sidebar. It is visible to users that are at least `INSTALLER` or service users, because deployment modifies Edge component configurations.
 
 ---
 
@@ -111,6 +110,7 @@ Devices without a factory PID are visual-only placeholders in the topology — t
 Controller properties that reference other devices (e.g. `ess.id`, `meter_id`, `ess_id`) are resolved during deployment:
 - The source device's property value (a device ID like `battery-1`) is looked up in the generated `deviceComponentIds` map.
 - The resolved Edge component ID (e.g. `ess0`) replaces the device ID in the deployed properties.
+- If the referenced device has no Edge component (no factory PID), `deployRequests` throws so that no broken configuration is written to the Edge. Values that do not reference a device of the design (e.g. an existing external component ID) are passed through unchanged.
 
 This allows a `Controller.Ess.FixActivePower` to reference a specific battery component by its generated ID.
 
@@ -122,12 +122,12 @@ This allows a `Controller.Ess.FixActivePower` to reference a specific battery co
 
 1. Log into the OpenEMS UI.
 2. Select an Edge from the system list.
-3. Click **Plant Designer** in the sidebar menu (under the Edge context).
-   - Or navigate directly to `/plant-designer` or `/device/:edgeId/plant-designer`.
+3. Click **Plant Designer** in the sidebar menu (under the Edge context; requires at least `INSTALLER` role or a service user).
+   - Or navigate directly to `/device/:edgeId/plant-designer`.
 
 ### Building a Plant
 
-1. **Add devices**: Click a device type button in the left palette (Battery, POI, Controller L1, etc.). A node appears on the canvas at position (100, 100).
+1. **Add devices**: Click a device type button in the left palette (Battery, POI, Controller L1, etc.). A node appears on the canvas; every further device is placed with a small offset so nodes don't stack.
 2. **Move devices**: Drag any node by its body to reposition it.
 3. **Connect devices**: Click a port circle (top/bottom/left/right) on a device to start a connection, then click a port on another device to complete it. A dashed line is drawn between the two devices.
 4. **Edit properties**: Select a device to open the right-side properties panel. Edit vendor, model, and any type-specific properties (e.g. `capacity`, `maxPower`, `targetGridSetpoint`, `mode`, `power`).
@@ -137,13 +137,15 @@ This allows a `Controller.Ess.FixActivePower` to reference a specific battery co
 
 1. Click **Deploy to Edge** in the toolbar (disabled when no devices exist).
 2. The component:
-   - Resolves the currently selected Edge via `service.getCurrentEdge()`.
-   - Builds JSON-RPC requests via `EdgeDeployService.deployRequests()`.
+   - Reads the currently selected Edge via `service.currentEdge()`.
+   - Builds JSON-RPC requests via `EdgeDeployService.deployRequests()` (fails upfront if a device reference cannot be resolved).
    - Sends each `createComponentConfig` / `updateComponentConfig` request via WebSocket.
+   - On failure, deletes the components that were already created (rollback).
 3. A toast notification shows the result:
    - Success: `Plant design deployed to Edge "<edgeId>" (N component(s)).`
    - Failure: `Failed to deploy plant design.` (with console error details)
    - No Edge selected: `No Edge selected. Please select an Edge first.`
+   - Unresolved device reference: `The plant design cannot be deployed: a device reference could not be resolved.`
 
 ### Import / Export
 
@@ -172,7 +174,9 @@ Example exported design:
       "width": 120,
       "height": 80,
       "properties": { "capacity": 10000, "maxPower": 10000 },
-      "connectedDeviceIds": []
+      "componentId": null,
+      "deployStatus": "idle",
+      "deployError": null
     },
     {
       "id": "poi-1",
@@ -184,7 +188,9 @@ Example exported design:
       "width": 120,
       "height": 80,
       "properties": {},
-      "connectedDeviceIds": []
+      "componentId": null,
+      "deployStatus": "idle",
+      "deployError": null
     }
   ],
   "connections": [
@@ -210,8 +216,8 @@ service.getCurrentEdge() ─────────→ Edge or null
   toast "No Edge selected"   EdgeDeployService.deployRequests(design)
         │                              │
         │                              ▼
-        │                    Pass 1: createComponentConfig × N
-        │                    Pass 2: updateComponentConfig × M
+        │                    One request per mapped device
+        │                    (create, or update for already-deployed devices)
         │                              │
         ▼                              ▼
   (stop)                   For each request:
@@ -219,10 +225,10 @@ service.getCurrentEdge() ─────────→ Edge or null
                            │                         │
                            │ (success)               │ (error)
                            ▼                         ▼
-                     Next request          toast "Failed to deploy"
-                           │
-                           ▼
-                     All done → toast "Deployed to Edge ... (N components)"
+                     Next request          rollback deletes already created components
+                           │                     │
+                           ▼                     ▼
+                     All done → toast "Deployed to Edge ... (N components)"   toast "Failed to deploy"
 ```
 
 ### JSON-RPC Request Shapes
@@ -245,7 +251,7 @@ service.getCurrentEdge() ─────────→ Edge or null
 }
 ```
 
-**Update component:**
+**Update component** (sent when re-deploying a design whose device already has an Edge component from a previous deployment):
 
 ```json
 {
@@ -302,10 +308,10 @@ ui/src/app/edge/plant-designer/
 - `getDesign` returns current signal value
 
 **EdgeDeployService:**
-- `deployRequests(design)` — produces correct number and order of requests (creates before updates)
+- `deployRequests(design)` — produces one request per mapped device (create for new devices, update for devices that already have a component ID)
 - Factory PID mapping — battery → `Simulator.EssSymmetric.Reacting`, POI → `Simulator.GridMeter.Acting`, etc.
-- Cross-device reference resolution — `ess.id` on controller L2 resolves to generated battery component ID
-- `deleteRequest(componentId)` — produces `deleteComponentConfig` request
+- Cross-device reference resolution — `ess.id` on controller L2 resolves to generated battery component ID; unresolved references throw
+- `rollbackRequests(componentIds)` / `deleteRequest(componentId)` — produce `deleteComponentConfig` requests
 
 **PlantCanvasComponent:**
 - Drag updates device x/y coordinates
@@ -316,7 +322,7 @@ ui/src/app/edge/plant-designer/
 
 ### Running Tests
 
-Tests are not runnable in this environment (Angular CLI `ng test` is broken due to missing `src/utilities/node-version`). When the environment is fixed:
+Karma tests could not be executed in this environment (no Chrome/Chromium browser binary is installed). Run them from a machine with Chrome:
 
 ```bash
 # From ui/
@@ -349,9 +355,12 @@ node node_modules/eslint/bin/eslint.js "src/app/edge/plant-designer/**/*.ts"
 | Code formatting | Prettier (`prettier --check`) | ✅ Pass |
 | TypeScript lint | ESLint | ✅ Pass (0 errors) |
 | Translation keys | `lint:i18n` | ✅ Pass |
-| TypeScript compile | `tsc --noEmit` | ❌ Broken in this env |
-| Angular lint | `ng lint` | ❌ Broken in this env |
-| Unit tests | `ng test` | ❌ Broken in this env |
+| TypeScript compile | `node node_modules/typescript/lib/tsc.js --noEmit -p tsconfig.app.json` / `tsconfig.spec.json` | ✅ Pass |
+| Unit tests | `npm test` | ❓ Not executed in this environment (no Chrome) |
+
+Notes:
+- The `node_modules/.bin/tsc` shim is broken in this environment; run TypeScript via `node node_modules/typescript/lib/tsc.js` instead.
+- `tsc` reports one pre-existing error in `src/app/edge/simulator/simulator.component.ts` (a `States` import that exists on `develop` as well and is unrelated to this feature).
 
 ---
 
@@ -360,22 +369,37 @@ node node_modules/eslint/bin/eslint.js "src/app/edge/plant-designer/**/*.ts"
 Translation keys were added to all 9 language files (`src/assets/i18n/{cs,de,en,es,fr,ja,lt,nl,sv}.json`):
 
 ```
-PLANT_DESIGN.TITLE              → "Plant Designer"
-PLANT_DESIGN.DEPLOY_TO_EDGE     → "Deploy to Edge"
-PLANT_DESIGN.DEVICES            → "Devices"
-PLANT_DESIGN.NO_EDGE_SELECTED   → "No Edge selected. Please select an Edge first."
-PLANT_DESIGN.DEPLOY_FAILED      → "Failed to deploy plant design."
-PLANT_DESIGN.DEPLOY_SUCCESS     → 'Plant design deployed to Edge "{{edgeId}}" ({{count}} component(s)).'
-PLANT_DESIGN.PROPERTIES         → "Properties"
-PLANT_DESIGN.TYPE               → "Type"
-PLANT_DESIGN.VENDOR             → "Vendor"
-PLANT_DESIGN.MODEL              → "Model"
-PLANT_DESIGN.POSITION           → "Position"
-PLANT_DESIGN.DELETE_DEVICE      → "Delete Device"
-MENU.PLANT_DESIGN               → "Plant Designer"
+PLANT_DESIGN.TITLE                      → "Plant Designer"
+PLANT_DESIGN.DEPLOY_TO_EDGE             → "Deploy to Edge"
+PLANT_DESIGN.DEPLOYING                  → "Deploying..."
+PLANT_DESIGN.DEPLOYED                   → "Deployed"
+PLANT_DESIGN.DEVICES                    → "Devices"
+PLANT_DESIGN.NO_EDGE_SELECTED           → "No Edge selected. Please select an Edge first."
+PLANT_DESIGN.DEPLOY_FAILED              → "Failed to deploy plant design."
+PLANT_DESIGN.DEPLOY_FAILED_ROLLED_BACK  → "Deployment failed and was rolled back."
+PLANT_DESIGN.DEPLOY_ROLLBACK_INCOMPLETE → "Deployment failed. Rollback incomplete: some components could not be deleted."
+PLANT_DESIGN.DEPLOY_INVALID_REFERENCE   → "The plant design cannot be deployed: a device reference could not be resolved."
+PLANT_DESIGN.DEPLOY_SUCCESS             → 'Plant design deployed to Edge "{{edgeId}}" ({{count}} component(s)).'
+PLANT_DESIGN.PROPERTIES                 → "Properties"
+PLANT_DESIGN.TYPE                       → "Type"
+PLANT_DESIGN.VENDOR                     → "Vendor"
+PLANT_DESIGN.MODEL                      → "Model"
+PLANT_DESIGN.POSITION                   → "Position"
+PLANT_DESIGN.EDIT_CONNECTION_LABEL      → "Connection Label"
+PLANT_DESIGN.CONNECTION_LABEL_PLACEHOLDER → "Label"
+PLANT_DESIGN.DELETE_DEVICE              → "Delete Device"
+PLANT_DESIGN.DELETE_CONFIRM_TITLE       → "Delete Device"
+PLANT_DESIGN.DELETE_CONFIRM_MESSAGE     → "Are you sure you want to delete this device?"
+PLANT_DESIGN.CANCEL                     → "Cancel"
+PLANT_DESIGN.DELETE                     → "Delete"
+PLANT_DESIGN.SAVE                       → "Save"
+PLANT_DESIGN.SELECT_ALL                 → "Select All"
+PLANT_DESIGN.SELECT_NONE                → "Select None"
+PLANT_DESIGN.ERROR_INVALID_NUMBER       → "Please enter a valid number"
+MENU.PLANT_DESIGN                       → "Plant Designer"
 ```
 
-Keys use `UPPER_SNAKE_CASE` and are validated by `lint:i18n`. The `DEPLOY_SUCCESS` key uses Angular `translate.instant` interpolation with `{{edgeId}}` and `{{count}}`.
+Keys use `UPPER_SNAKE_CASE` and are validated by `lint:i18n`. The `DEPLOY_SUCCESS` key uses Angular `translate.instant` interpolation with `{{edgeId}}` and `{{count}}`. Only English values are filled in; the other language files contain English copies as placeholders until translations are provided.
 
 ---
 

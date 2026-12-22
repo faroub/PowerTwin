@@ -1,13 +1,27 @@
+import { JsonrpcRequest } from "src/app/shared/jsonrpc/base";
 import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
 import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
-import {
-    PlantDesign,
-    DeviceType,
-    createEmptyPlantDesign,
-    createDevice,
-} from "../models/plant-design";
+import { PlantDesign, PlantDevice, DeviceType, createEmptyPlantDesign, createDevice } from "../models/plant-design";
 import { EdgeDeployService } from "./edge-deploy-service";
+
+const designWith = (...devices: PlantDevice[]): PlantDesign => ({
+    ...createEmptyPlantDesign("Test Plant"),
+    devices: [...devices],
+});
+
+const propertiesOf = (request: JsonrpcRequest): readonly { name: string; value: unknown }[] => {
+    if (request instanceof CreateComponentConfigRequest) {
+        return request.params.properties;
+    }
+    if (request instanceof UpdateComponentConfigRequest) {
+        return request.params.properties;
+    }
+    return [];
+};
+
+const propertyValue = (request: JsonrpcRequest, name: string): unknown =>
+    propertiesOf(request).find((p) => p.name === name)?.value;
 
 describe("EdgeDeployService", () => {
     let service: EdgeDeployService;
@@ -17,153 +31,127 @@ describe("EdgeDeployService", () => {
     });
 
     describe("#deployRequests", () => {
-        it("should return an empty array for a design with no devices", () => {
-            const design: PlantDesign = createEmptyPlantDesign("Empty");
-            const requests = service.deployRequests(design);
-            expect(requests).toEqual([]);
+        it("should return no entries for a design with no devices", () => {
+            const result = service.deployRequests(createEmptyPlantDesign("Empty"));
+            expect(result.entries).toEqual([]);
+            expect(result.deviceComponentIds.size).toEqual(0);
         });
 
-        it("should return an empty array for devices without a factory PID", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("No Edge Devices"),
-                devices: [createDevice("inv-1", DeviceType.INVERTER, 0, 0)],
-            };
-            const requests = service.deployRequests(design);
-            expect(requests).toEqual([]);
+        it("should return no entries for devices without a factory PID", () => {
+            const design = designWith(createDevice("inv-1", DeviceType.INVERTER, 0, 0));
+            const result = service.deployRequests(design);
+            expect(result.entries).toEqual([]);
+            expect(result.deviceComponentIds.size).toEqual(0);
         });
 
         it("should create a createComponentConfig request for a battery", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Battery Plant"),
-                devices: [createDevice("bat-1", DeviceType.BATTERY, 0, 0)],
-            };
-            const requests = service.deployRequests(design);
-            expect(requests).toHaveLength(2); // create + update
+            const design = designWith(createDevice("bat-1", DeviceType.BATTERY, 0, 0));
+            const result = service.deployRequests(design);
 
-            const createReq = requests[0] as CreateComponentConfigRequest;
-            expect(createReq.method).toEqual("createComponentConfig");
-            expect(createReq.params.factoryPid).toEqual("Simulator.EssSymmetric.Reacting");
-            expect(createReq.params.properties).toContainEqual({ name: "id", value: "ess0" });
-            expect(createReq.params.properties).toContainEqual({ name: "capacity", value: 10000 });
-            expect(createReq.params.properties).toContainEqual({ name: "maxPower", value: 10000 });
+            expect(result.entries.length).toEqual(1);
+            const request = result.entries[0].request as CreateComponentConfigRequest;
+            expect(request.method).toEqual("createComponentConfig");
+            expect(request.params.factoryPid).toEqual("Simulator.EssSymmetric.Reacting");
+            expect(propertyValue(request, "id")).toEqual("ess0");
+            expect(propertyValue(request, "capacity")).toEqual(10000);
+            expect(propertyValue(request, "maxPower")).toEqual(10000);
+            expect(result.entries[0].componentId).toEqual("ess0");
         });
 
         it("should create a createComponentConfig request for a POI", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("POI Plant"),
-                devices: [createDevice("poi-1", DeviceType.POI, 0, 0)],
-            };
-            const requests = service.deployRequests(design);
-            expect(requests).toHaveLength(2);
+            const design = designWith(createDevice("poi-1", DeviceType.POI, 0, 0));
+            const result = service.deployRequests(design);
 
-            const createReq = requests[0] as CreateComponentConfigRequest;
-            expect(createReq.params.factoryPid).toEqual("Simulator.GridMeter.Acting");
-            expect(createReq.params.properties).toContainEqual({ name: "id", value: "meter0" });
+            expect(result.entries.length).toEqual(1);
+            const request = result.entries[0].request as CreateComponentConfigRequest;
+            expect(request.params.factoryPid).toEqual("Simulator.GridMeter.Acting");
+            expect(propertyValue(request, "id")).toEqual("meter0");
         });
 
         it("should create requests for multiple devices with unique component ids", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Multi Device"),
-                devices: [
-                    createDevice("bat-1", DeviceType.BATTERY, 0, 0),
-                    createDevice("poi-1", DeviceType.POI, 100, 100),
-                    createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 200, 200),
-                ],
-            };
-            const requests = service.deployRequests(design);
-            // 3 devices × 2 passes (create + update) = 6 requests
-            expect(requests).toHaveLength(6);
+            const design = designWith(
+                createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                createDevice("poi-1", DeviceType.POI, 100, 100),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 200, 200),
+            );
+            const result = service.deployRequests(design);
 
-            const createRequests = requests.filter((r) => r.method === "createComponentConfig");
-            expect(createRequests).toHaveLength(3);
-
-            const componentIds = createRequests.map((r) => (r as CreateComponentConfigRequest).params.properties.find((p) => p.name === "id")?.value);
-            expect(componentIds).toEqual(["ess0", "meter0", "ctrlBalancing0"]);
+            expect(result.entries.length).toEqual(3);
+            expect(result.entries.map((e) => e.componentId)).toEqual(["ess0", "meter0", "ctrlBalancing0"]);
         });
 
-        it("should generate create requests before update requests", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Order Test"),
-                devices: [createDevice("bat-1", DeviceType.BATTERY, 0, 0)],
-            };
-            const requests = service.deployRequests(design);
-            expect(requests[0].method).toEqual("createComponentConfig");
-            expect(requests[1].method).toEqual("updateComponentConfig");
+        it("should update an existing component instead of re-creating it", () => {
+            const design = designWith({
+                ...createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                componentId: "ess7",
+            });
+            const result = service.deployRequests(design);
+
+            expect(result.entries.length).toEqual(1);
+            const request = result.entries[0].request as UpdateComponentConfigRequest;
+            expect(request.method).toEqual("updateComponentConfig");
+            expect(request.params.componentId).toEqual("ess7");
+            expect(result.entries[0].componentId).toEqual("ess7");
+            expect(result.deviceComponentIds.get("bat-1")).toEqual("ess7");
         });
 
         it("should resolve ess.id reference to the battery's component id in controller L2", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Controller Ref"),
-                devices: [
-                    createDevice("bat-1", DeviceType.BATTERY, 0, 0),
-                    createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 200, 200, {
-                        ...createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 200, 200).properties,
-                        "ess.id": "bat-1",
-                    }),
-                ],
-            };
-            const requests = service.deployRequests(design);
-            const updateRequests = requests.filter((r) => r.method === "updateComponentConfig") as UpdateComponentConfigRequest[];
-
-            const ctrlUpdate = updateRequests.find((r) =>
-                r.params.properties.some((p) => p.name === "id" && p.value === "ctrlFixActivePower0"),
+            const design = designWith(
+                createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 200, 200, { "ess.id": "bat-1" }),
             );
-            expect(ctrlUpdate).toBeDefined();
-            expect(ctrlUpdate.params.properties).toContainEqual({ name: "ess.id", value: "ess0" });
+            const result = service.deployRequests(design);
+
+            expect(propertyValue(result.entries[1].request, "ess.id")).toEqual("ess0");
         });
 
         it("should resolve meter_id reference to the POI's component id", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Meter Ref"),
-                devices: [
-                    createDevice("poi-1", DeviceType.POI, 0, 0),
-                    createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 100, 100, {
-                        ...createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 100, 100).properties,
-                        meter_id: "poi-1",
-                    }),
-                ],
-            };
-            const requests = service.deployRequests(design);
-            const updateRequests = requests.filter((r) => r.method === "updateComponentConfig") as UpdateComponentConfigRequest[];
-
-            const ctrlUpdate = updateRequests.find((r) =>
-                r.params.properties.some((p) => p.name === "id" && p.value === "ctrlBalancing0"),
+            const design = designWith(
+                createDevice("poi-1", DeviceType.POI, 0, 0),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 100, 100, { meter_id: "poi-1" }),
             );
-            expect(ctrlUpdate).toBeDefined();
-            expect(ctrlUpdate.params.properties).toContainEqual({ name: "meter_id", value: "meter0" });
+            const result = service.deployRequests(design);
+
+            expect(propertyValue(result.entries[1].request, "meter_id")).toEqual("meter0");
+        });
+
+        it("should keep external component references unchanged", () => {
+            const design = designWith(
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 0, 0, { "ess.id": "essExternal" }),
+            );
+            const result = service.deployRequests(design);
+
+            expect(propertyValue(result.entries[0].request, "ess.id")).toEqual("essExternal");
+        });
+
+        it("should throw for a reference to a device without an Edge component", () => {
+            const design = designWith(
+                createDevice("inv-1", DeviceType.INVERTER, 0, 0),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 100, 100, { "ess.id": "inv-1" }),
+            );
+            expect(() => service.deployRequests(design)).toThrowError(/inv-1/);
         });
 
         it("should include default properties in the create request", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Defaults"),
-                devices: [createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 0, 0)],
-            };
-            const requests = service.deployRequests(design);
-            const createReq = requests[0] as CreateComponentConfigRequest;
-            expect(createReq.params.properties).toContainEqual({ name: "targetGridSetpoint", value: 0 });
+            const design = designWith(createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 0, 0));
+            const result = service.deployRequests(design);
+            expect(propertyValue(result.entries[0].request, "targetGridSetpoint")).toEqual(0);
         });
 
         it("should keep device-specific properties that are not defaults", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Custom Props"),
-                devices: [
-                    createDevice("bat-1", DeviceType.BATTERY, 0, 0, { capacity: 50000, maxPower: 25000 }),
-                ],
-            };
-            const requests = service.deployRequests(design);
-            const createReq = requests[0] as CreateComponentConfigRequest;
-            expect(createReq.params.properties).toContainEqual({ name: "capacity", value: 50000 });
-            expect(createReq.params.properties).toContainEqual({ name: "maxPower", value: 25000 });
+            const design = designWith(
+                createDevice("bat-1", DeviceType.BATTERY, 0, 0, { capacity: 50000, maxPower: 25000 }),
+            );
+            const result = service.deployRequests(design);
+            expect(propertyValue(result.entries[0].request, "capacity")).toEqual(50000);
+            expect(propertyValue(result.entries[0].request, "maxPower")).toEqual(25000);
         });
 
         it("should return a device-to-component id mapping", () => {
-            const design: PlantDesign = {
-                ...createEmptyPlantDesign("Mapping"),
-                devices: [
-                    createDevice("bat-1", DeviceType.BATTERY, 0, 0),
-                    createDevice("poi-1", DeviceType.POI, 100, 100),
-                ],
-            };
+            const design = designWith(
+                createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                createDevice("poi-1", DeviceType.POI, 100, 100),
+            );
             const result = service.deployRequests(design);
             expect(result.deviceComponentIds.get("bat-1")).toEqual("ess0");
             expect(result.deviceComponentIds.get("poi-1")).toEqual("meter0");
@@ -174,25 +162,20 @@ describe("EdgeDeployService", () => {
         it("should create a deleteComponentConfig request", () => {
             const request = service.deleteRequest("ess0");
             expect(request.method).toEqual("deleteComponentConfig");
-            expect((request as any).params.componentId).toEqual("ess0");
+            expect((request as DeleteComponentConfigRequest).params.componentId).toEqual("ess0");
         });
     });
 
     describe("#rollbackRequests", () => {
         it("should create a deleteComponentConfig request for each component id", () => {
-            const deviceComponentIds = new Map<string, string>([
-                ["bat-1", "ess0"],
-                ["poi-1", "meter0"],
-            ]);
-            const requests = service.rollbackRequests(deviceComponentIds);
-            expect(requests).toHaveLength(2);
+            const requests = service.rollbackRequests(["ess0", "meter0"]);
+            expect(requests.length).toEqual(2);
             expect((requests[0] as DeleteComponentConfigRequest).params.componentId).toEqual("ess0");
             expect((requests[1] as DeleteComponentConfigRequest).params.componentId).toEqual("meter0");
         });
 
-        it("should return an empty array for an empty mapping", () => {
-            const requests = service.rollbackRequests(new Map<string, string>());
-            expect(requests).toEqual([]);
+        it("should return an empty array for an empty list", () => {
+            expect(service.rollbackRequests([])).toEqual([]);
         });
     });
 });

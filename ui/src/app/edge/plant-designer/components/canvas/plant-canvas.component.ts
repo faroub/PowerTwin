@@ -1,12 +1,13 @@
-import { CommonModule } from "@angular/common";
-import { ChangeDetectionStrategy, Component, effect, HostListener, inject, signal, WritableSignal } from "@angular/core";
+import { ChangeDetectionStrategy, Component, HostListener, inject, signal, Signal, viewChild, WritableSignal, } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { AlertController } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
+import { CommonUiModule } from "src/app/shared/common-ui.module";
+import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
 import { Service } from "src/app/shared/service/service";
 import { Websocket } from "src/app/shared/service/websocket";
-import { DeviceType, DeployStatus, getDeviceTypeInfo, DEVICE_TYPE_REGISTRY } from "../../models/plant-design";
-import { EdgeDeployService, DeployResult } from "../../services/edge-deploy-service";
+import { DeviceType, DeployStatus, getDeviceTypeInfo, PlantDesign, DEVICE_TYPE_REGISTRY, } from "../../models/plant-design";
+import { DeployResult, EdgeDeployService } from "../../services/edge-deploy-service";
 import { PlantDesignService } from "../../services/plant-design-service";
 
 interface Point {
@@ -21,16 +22,12 @@ const CANVAS_HEIGHT = 800;
 @Component({
     selector: "app-plant-canvas",
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonUiModule, FormsModule],
     templateUrl: "./plant-canvas.component.html",
     styleUrls: ["./plant-canvas.component.scss"],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class PlantCanvasComponent {
-    public readonly design: WritableSignal<PlantDesign> = signal(
-        this.designService.getDesign(),
-    );
-
     public readonly deviceTypes = DEVICE_TYPE_REGISTRY;
 
     public readonly isDeploying = signal(false);
@@ -47,12 +44,16 @@ export class PlantCanvasComponent {
 
     public readonly propertyErrors: WritableSignal<{ deviceId: string; key: string; message: string }[]> = signal([]);
 
+    public readonly design: Signal<PlantDesign>;
+
     private readonly designService: PlantDesignService = inject(PlantDesignService);
     private readonly deployService: EdgeDeployService = inject(EdgeDeployService);
     private readonly websocket: Websocket = inject(Websocket);
     private readonly service: Service = inject(Service);
     private readonly translate: TranslateService = inject(TranslateService);
     private readonly alertController: AlertController = inject(AlertController);
+
+    private readonly canvasSvg = viewChild<SVGSVGElement>("canvasSvg");
 
     private isDragging = false;
     private dragStart: Point = { x: 0, y: 0 };
@@ -61,10 +62,8 @@ export class PlantCanvasComponent {
     private isConnecting = false;
     private connectionSourceDeviceId = "";
 
-    constructor() {
-        effect(() => {
-            this.design.set(this.designService.getDesign());
-        });
+    public constructor() {
+        this.design = this.designService.design;
     }
 
     public get svgWidth(): number {
@@ -75,13 +74,31 @@ export class PlantCanvasComponent {
         return CANVAS_HEIGHT;
     }
 
-    public get connectionsWithPoints(): { id: string; sourceDeviceId: string; targetDeviceId: string; label: string; x1: number; y1: number; x2: number; y2: number }[] {
+    public get connectionsWithPoints(): {
+        id: string;
+        sourceDeviceId: string;
+        targetDeviceId: string;
+        label: string;
+        x1: number;
+        y1: number;
+        x2: number;
+        y2: number;
+    }[] {
         const devicesById = new Map(this.design().devices.map((d) => [d.id, d]));
         return this.design().connections.map((conn) => {
             const source = devicesById.get(conn.sourceDeviceId);
             const target = devicesById.get(conn.targetDeviceId);
             if (source == null || target == null) {
-                return { id: conn.id, sourceDeviceId: conn.sourceDeviceId, targetDeviceId: conn.targetDeviceId, label: conn.label, x1: 0, y1: 0, x2: 0, y2: 0 };
+                return {
+                    id: conn.id,
+                    sourceDeviceId: conn.sourceDeviceId,
+                    targetDeviceId: conn.targetDeviceId,
+                    label: conn.label,
+                    x1: 0,
+                    y1: 0,
+                    x2: 0,
+                    y2: 0,
+                };
             }
             return {
                 id: conn.id,
@@ -99,8 +116,7 @@ export class PlantCanvasComponent {
     @HostListener("document:keydown", ["$event"])
     public onKeydown(event: KeyboardEvent): void {
         if (event.key === "Escape") {
-            this.isConnecting = false;
-            this.connectionSourceDeviceId = "";
+            this.cancelConnection();
             this.selectedDeviceId.set(null);
             this.selectedDeviceIds.set(new Set<string>());
             this.closeContextMenu();
@@ -108,6 +124,10 @@ export class PlantCanvasComponent {
         }
 
         if (event.key === "Delete" || event.key === "Backspace") {
+            // Never delete devices while the user is typing in a form field
+            if (this.isFormFieldEvent(event)) {
+                return;
+            }
             event.preventDefault();
             const selectedId = this.selectedDeviceId();
             if (selectedId != null) {
@@ -149,12 +169,14 @@ export class PlantCanvasComponent {
     public onCanvasClick(): void {
         this.selectedDeviceId.set(null);
         this.selectedDeviceIds.set(new Set<string>());
+        this.closeContextMenu();
     }
 
     public selectAll(): void {
         const ids = new Set<string>(this.design().devices.map((d) => d.id));
-        if (ids.size > 0) {
-            this.selectedDeviceId.set(ids.values().next().value as string);
+        const first = ids.values().next().value;
+        if (first != null) {
+            this.selectedDeviceId.set(first);
         }
         this.selectedDeviceIds.set(ids);
     }
@@ -178,33 +200,29 @@ export class PlantCanvasComponent {
 
     public onDeviceMouseUp(event: MouseEvent): void {
         if (this.isConnecting) {
-            const targetDevice = this.design().devices.find((d) => {
-                const rect = this.getDeviceRectAt(event.clientX, event.clientY);
-                return rect != null && d.id !== this.connectionSourceDeviceId;
-            });
-            if (targetDevice != null) {
-                this.onCompleteConnection(targetDevice.id);
+            const target = event.currentTarget as HTMLElement | SVGElement | null;
+            const targetDeviceId = target?.dataset?.deviceId ?? null;
+            if (targetDeviceId != null && targetDeviceId !== this.connectionSourceDeviceId) {
+                this.onCompleteConnection(targetDeviceId);
             } else {
-                this.isConnecting = false;
-                this.connectionSourceDeviceId = "";
+                this.cancelConnection();
             }
+            return;
         }
 
         if (!this.isDragging) {
             return;
         }
         this.isDragging = false;
-        const device = this.design().devices.find((d) => d.id === this.dragDeviceId);
-        if (device == null) {
-            return;
-        }
-        this.designService.updateDevice(device.id, { x: device.x, y: device.y });
         this.dragDeviceId = "";
     }
 
     public onMouseMove(event: MouseEvent): void {
-        this.connectionTempX.set(event.clientX);
-        this.connectionTempY.set(event.clientY);
+        if (this.isConnecting) {
+            const point = this.clientToSvgPoint(event.clientX, event.clientY);
+            this.connectionTempX.set(point.x);
+            this.connectionTempY.set(point.y);
+        }
 
         if (!this.isDragging) {
             return;
@@ -226,13 +244,13 @@ export class PlantCanvasComponent {
         newX = Math.max(0, Math.min(newX, CANVAS_WIDTH - device.width));
         newY = Math.max(0, Math.min(newY, CANVAS_HEIGHT - device.height));
 
-        device.x = newX;
-        device.y = newY;
-        this.designService.updateDevice(device.id, { x: device.x, y: device.y });
+        this.designService.updateDevice(device.id, { x: newX, y: newY });
     }
 
     public onAddDevice(type: DeviceType): void {
-        this.designService.addDevice(type, 100, 100);
+        // Offset each new device so they don't stack on the same spot
+        const offset = (this.design().devices.length % 8) * 30;
+        this.designService.addDevice(type, 100 + offset, 100 + offset);
     }
 
     public async onDeleteDevice(deviceId: string): Promise<void> {
@@ -254,8 +272,7 @@ export class PlantCanvasComponent {
 
     public onCompleteConnection(targetDeviceId: string): void {
         if (!this.isConnecting || this.connectionSourceDeviceId === targetDeviceId) {
-            this.isConnecting = false;
-            this.connectionSourceDeviceId = "";
+            this.cancelConnection();
             return;
         }
         const alreadyConnected = this.design().connections.some(
@@ -264,22 +281,49 @@ export class PlantCanvasComponent {
         if (!alreadyConnected) {
             this.designService.addConnection(this.connectionSourceDeviceId, targetDeviceId);
         }
-        this.isConnecting = false;
-        this.connectionSourceDeviceId = "";
+        this.cancelConnection();
     }
 
     public onDeleteConnection(connectionId: string): void {
         this.designService.removeConnection(connectionId);
     }
 
-    public editConnectionLabel(connectionId: string, newLabel: string): void {
-        this.designService.setDesign({
-            ...this.design(),
-            connections: this.design().connections.map((c) =>
-                c.id === connectionId ? { ...c, label: newLabel } : c,
-            ),
-            updatedAt: new Date().toISOString(),
+    public async onEditConnectionLabel(connectionId: string, event: MouseEvent): Promise<void> {
+        event.stopPropagation();
+        const alert = await this.alertController.create({
+            header: this.translate.instant("PLANT_DESIGN.EDIT_CONNECTION_LABEL"),
+            inputs: [
+                {
+                    name: "label",
+                    placeholder: this.translate.instant("PLANT_DESIGN.CONNECTION_LABEL_PLACEHOLDER"),
+                },
+            ],
+            buttons: [
+                {
+                    text: this.translate.instant("PLANT_DESIGN.CANCEL"),
+                    role: "cancel",
+                },
+                {
+                    text: this.translate.instant("PLANT_DESIGN.SAVE"),
+                    role: "confirm",
+                },
+            ],
         });
+        await alert.present();
+        const result = await alert.onDidDismiss();
+        const data = result.data as { values?: { label?: unknown } } | undefined;
+        const label = data?.values?.label;
+        if (result.role === "confirm" && typeof label === "string") {
+            this.designService.updateConnectionLabel(connectionId, label);
+        }
+    }
+
+    public onVendorChange(deviceId: string, vendor: string): void {
+        this.designService.updateDevice(deviceId, { vendor });
+    }
+
+    public onModelChange(deviceId: string, model: string): void {
+        this.designService.updateDevice(deviceId, { model });
     }
 
     public onPropertyChange(deviceId: string, key: string, event: Event): void {
@@ -293,26 +337,23 @@ export class PlantCanvasComponent {
             return;
         }
 
-        const newValue = input.value;
-        const errors = this.propertyErrors();
-
         // Validate numeric properties: must be a valid number
         const numericKeys = ["capacity", "maxPower", "power", "targetGridSetpoint"];
+        const newValue = input.value;
         if (numericKeys.includes(key)) {
             const parsed = Number(newValue);
-            if (newValue !== "" && (Number.isNaN(parsed) || !Number.isFinite(parsed))) {
-                const updatedErrors = errors.filter((e) => !(e.deviceId === deviceId && e.key === key));
-                updatedErrors.push({ deviceId, key, message: "PLANT_DESIGN.ERROR_INVALID_NUMBER" });
-                this.propertyErrors.set(updatedErrors);
+            if (newValue !== "" && !Number.isFinite(parsed)) {
+                this.setPropertyError(deviceId, key, this.translate.instant("PLANT_DESIGN.ERROR_INVALID_NUMBER"));
+                return;
+            }
+            if (newValue !== "") {
+                this.designService.updateDevice(deviceId, { properties: { ...device.properties, [key]: parsed } });
+                this.clearPropertyError(deviceId, key);
                 return;
             }
         }
 
-        // Clear any existing error for this property
-        const updatedErrors = errors.filter((e) => !(e.deviceId === deviceId && e.key === key));
-        this.propertyErrors.set(updatedErrors);
-
-        // Update the property value
+        this.clearPropertyError(deviceId, key);
         this.designService.updateDevice(deviceId, { properties: { ...device.properties, [key]: newValue } });
     }
 
@@ -343,27 +384,34 @@ export class PlantCanvasComponent {
     }
 
     public async deployToEdge(): Promise<void> {
-        const edge = await this.service.getCurrentEdge();
+        const edge = this.service.currentEdge();
         if (edge == null) {
-            await this.service.toast(
-                this.translate.instant("PLANT_DESIGN.NO_EDGE_SELECTED"),
-                "danger",
-            );
+            await this.service.toast(this.translate.instant("PLANT_DESIGN.NO_EDGE_SELECTED"), "danger");
             return;
         }
 
-        const design = this.designService.getDesign();
-        const deployResult: DeployResult = this.deployService.deployRequests(design);
+        let deployResult: DeployResult;
+        try {
+            deployResult = this.deployService.deployRequests(this.design());
+        } catch (error) {
+            console.error("Invalid plant design:", error);
+            await this.service.toast(this.translate.instant("PLANT_DESIGN.DEPLOY_INVALID_REFERENCE"), "danger");
+            return;
+        }
 
         // Mark all devices as deploying
         this.designService.setAllDeployStatus("deploying");
         this.isDeploying.set(true);
 
+        const createdComponentIds: string[] = [];
         let deployFailed = false;
 
-        for (const request of deployResult.requests) {
+        for (const entry of deployResult.entries) {
             try {
-                await this.websocket.sendRequest(request);
+                await this.websocket.sendRequest(entry.request);
+                if (entry.request instanceof CreateComponentConfigRequest) {
+                    createdComponentIds.push(entry.componentId);
+                }
             } catch (err) {
                 console.error("Deploy failed:", err);
                 deployFailed = true;
@@ -372,25 +420,27 @@ export class PlantCanvasComponent {
         }
 
         if (deployFailed) {
-            // Rollback: delete already-created components
-            const rollbackRequests = this.deployService.rollbackRequests(deployResult.deviceComponentIds);
+            // Rollback: delete the components that were actually created
+            const rollbackRequests = this.deployService.rollbackRequests(createdComponentIds);
+            let rollbackFailed = false;
             for (const rollbackRequest of rollbackRequests) {
                 try {
                     await this.websocket.sendRequest(rollbackRequest);
                 } catch (rollbackErr) {
                     console.error("Rollback failed:", rollbackErr);
+                    rollbackFailed = true;
                 }
             }
 
-            this.designService.setAllDeployStatus("failed", "Deploy failed. Rolled back.");
-            await this.service.toast(
-                this.translate.instant("PLANT_DESIGN.DEPLOY_FAILED"),
-                "danger",
-            );
+            const message = rollbackFailed
+                ? this.translate.instant("PLANT_DESIGN.DEPLOY_ROLLBACK_INCOMPLETE")
+                : this.translate.instant("PLANT_DESIGN.DEPLOY_FAILED_ROLLED_BACK");
+            this.designService.setAllDeployStatus("failed", message);
+            await this.service.toast(this.translate.instant("PLANT_DESIGN.DEPLOY_FAILED"), "danger");
         } else {
             // Re-import component IDs back into the design
             let deployedCount = 0;
-            for (const device of design.devices) {
+            for (const device of this.design().devices) {
                 const componentId = deployResult.deviceComponentIds.get(device.id);
                 if (componentId != null) {
                     this.designService.setComponentId(device.id, componentId);
@@ -414,22 +464,8 @@ export class PlantCanvasComponent {
         event.preventDefault();
         event.stopPropagation();
 
-        const svg = document.querySelector(".canvas-svg") as SVGSVGElement | null;
-        let svgX = event.clientX;
-        let svgY = event.clientY;
-        if (svg != null) {
-            const ctm = svg.getScreenCTM();
-            if (ctm != null) {
-                const point = svg.createSVGPoint();
-                point.x = event.clientX;
-                point.y = event.clientY;
-                const svgP = point.matrixTransform(ctm.inverse());
-                svgX = svgP.x;
-                svgY = svgP.y;
-            }
-        }
-
-        this.contextMenuPosition.set({ x: svgX, y: svgY });
+        const point = this.clientToSvgPoint(event.clientX, event.clientY);
+        this.contextMenuPosition.set({ x: point.x, y: point.y });
         this.contextMenuTarget.set(deviceId);
     }
 
@@ -445,41 +481,42 @@ export class PlantCanvasComponent {
         }
     }
 
-    public async onContextMenuSelectAll(): Promise<void> {
+    public onContextMenuSelectAll(): void {
         this.closeContextMenu();
         this.selectAll();
     }
 
-    public async onContextMenuSelectNone(): Promise<void> {
+    public onContextMenuSelectNone(): void {
         this.closeContextMenu();
         this.selectNone();
     }
 
-    private getDeviceRectAt(clientX: number, clientY: number): { id: string; x: number; y: number; width: number; height: number } | null {
-        const svg = document.querySelector(".canvas-svg") as SVGSVGElement | null;
-        if (svg == null) {
-            return null;
-        }
-        const ctm = svg.getScreenCTM();
-        if (ctm == null) {
-            return null;
+    private cancelConnection(): void {
+        this.isConnecting = false;
+        this.connectionSourceDeviceId = "";
+    }
+
+    private clientToSvgPoint(clientX: number, clientY: number): Point {
+        const svg = this.canvasSvg();
+        const ctm = svg?.getScreenCTM();
+        if (svg == null || ctm == null) {
+            return { x: clientX, y: clientY };
         }
         const point = svg.createSVGPoint();
         point.x = clientX;
         point.y = clientY;
-        const svgP = point.matrixTransform(ctm.inverse());
+        const transformed = point.matrixTransform(ctm.inverse());
+        return { x: transformed.x, y: transformed.y };
+    }
 
-        for (const device of this.design().devices) {
-            if (
-                svgP.x >= device.x &&
-                svgP.x <= device.x + device.width &&
-                svgP.y >= device.y &&
-                svgP.y <= device.y + device.height
-            ) {
-                return device;
-            }
-        }
-        return null;
+    private setPropertyError(deviceId: string, key: string, message: string): void {
+        const errors = this.propertyErrors().filter((e) => !(e.deviceId === deviceId && e.key === key));
+        this.propertyErrors.set([...errors, { deviceId, key, message }]);
+    }
+
+    private clearPropertyError(deviceId: string, key: string): void {
+        const errors = this.propertyErrors().filter((e) => !(e.deviceId === deviceId && e.key === key));
+        this.propertyErrors.set(errors);
     }
 
     private async showDeleteConfirmation(): Promise<boolean> {
@@ -500,5 +537,16 @@ export class PlantCanvasComponent {
         await alert.present();
         const result = await alert.onDidDismiss();
         return result.role === "destructive";
+    }
+
+    /**
+     * @param event A keyboard event
+     * @returns True if the event originated from a text input field, so that typing is not interrupted
+     */
+    private isFormFieldEvent(event: KeyboardEvent): boolean {
+        const target = event.target as HTMLElement | null;
+        return (
+            target != null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+        );
     }
 }

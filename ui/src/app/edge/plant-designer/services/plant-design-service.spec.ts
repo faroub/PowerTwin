@@ -8,6 +8,18 @@ describe("PlantDesignService", () => {
         service = new PlantDesignService();
     });
 
+    describe("#design", () => {
+        it("should expose the initial empty design as a signal", () => {
+            const design = service.design();
+            expect(design.name).toEqual("New Plant");
+            expect(design.description).toEqual("");
+            expect(design.devices.length).toEqual(0);
+            expect(design.connections.length).toEqual(0);
+            expect(design.createdAt).toBeDefined();
+            expect(design.updatedAt).toBeDefined();
+        });
+    });
+
     describe("#getDesign", () => {
         it("should return the initial empty design", () => {
             const design = service.getDesign();
@@ -25,16 +37,16 @@ describe("PlantDesignService", () => {
             service.newDesign("Solar Plant");
             const design = service.getDesign();
             expect(design.name).toEqual("Solar Plant");
-            expect(design.devices).toEqual([]);
-            expect(design.connections).toEqual([]);
+            expect(design.devices.length).toEqual(0);
+            expect(design.connections.length).toEqual(0);
         });
     });
 
     describe("#addDevice", () => {
-        it("should add a device with auto-generated id and default position", () => {
+        it("should add a device with auto-generated id and given position", () => {
             service.addDevice(DeviceType.BATTERY, 100, 200);
             const design = service.getDesign();
-            expect(design.devices).toHaveLength(1);
+            expect(design.devices.length).toEqual(1);
             const device = design.devices[0];
             expect(device.id).toEqual("battery-1");
             expect(device.type).toEqual(DeviceType.BATTERY);
@@ -49,16 +61,25 @@ describe("PlantDesignService", () => {
             service.addDevice(DeviceType.BATTERY, 0, 0);
             service.addDevice(DeviceType.BATTERY, 10, 10);
             const design = service.getDesign();
-            expect(design.devices).toHaveLength(2);
+            expect(design.devices.length).toEqual(2);
             expect(design.devices[0].id).toEqual("battery-1");
             expect(design.devices[1].id).toEqual("battery-2");
+        });
+
+        it("should generate unique ids even after devices were removed", () => {
+            service.addDevice(DeviceType.BATTERY, 0, 0);
+            service.addDevice(DeviceType.BATTERY, 10, 10);
+            service.removeDevice("battery-1");
+            service.addDevice(DeviceType.BATTERY, 20, 20);
+            const design = service.getDesign();
+            expect(design.devices.map((d) => d.id)).toEqual(["battery-2", "battery-3"]);
         });
 
         it("should update updatedAt when adding a device", () => {
             const before = service.getDesign().updatedAt;
             service.addDevice(DeviceType.INVERTER, 0, 0);
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
     });
 
@@ -72,22 +93,22 @@ describe("PlantDesignService", () => {
         it("should remove the device and all its connections", () => {
             service.removeDevice("battery-1");
             const design = service.getDesign();
-            expect(design.devices).toHaveLength(1);
+            expect(design.devices.length).toEqual(1);
             expect(design.devices[0].id).toEqual("poi-1");
-            expect(design.connections).toHaveLength(0);
+            expect(design.connections.length).toEqual(0);
         });
 
         it("should update updatedAt when removing a device", () => {
             const before = service.getDesign().updatedAt;
             service.removeDevice("battery-1");
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
 
         it("should not throw when removing a non-existent device", () => {
             expect(() => service.removeDevice("non-existent")).not.toThrow();
             const design = service.getDesign();
-            expect(design.devices).toHaveLength(2);
+            expect(design.devices.length).toEqual(2);
         });
     });
 
@@ -109,13 +130,13 @@ describe("PlantDesignService", () => {
             const before = service.getDesign().updatedAt;
             service.updateDevice("battery-1", { x: 10 });
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
 
         it("should not throw when updating a non-existent device", () => {
             expect(() => service.updateDevice("non-existent", { x: 10 })).not.toThrow();
             const design = service.getDesign();
-            expect(design.devices).toHaveLength(1);
+            expect(design.devices.length).toEqual(1);
             expect(design.devices[0].x).toEqual(0);
         });
     });
@@ -129,7 +150,7 @@ describe("PlantDesignService", () => {
         it("should add a connection between two devices", () => {
             service.addConnection("battery-1", "poi-1");
             const design = service.getDesign();
-            expect(design.connections).toHaveLength(1);
+            expect(design.connections.length).toEqual(1);
             expect(design.connections[0].id).toEqual("conn-1");
             expect(design.connections[0].sourceDeviceId).toEqual("battery-1");
             expect(design.connections[0].targetDeviceId).toEqual("poi-1");
@@ -140,9 +161,18 @@ describe("PlantDesignService", () => {
             service.addConnection("battery-1", "poi-1");
             service.addConnection("poi-1", "battery-1");
             const design = service.getDesign();
-            expect(design.connections).toHaveLength(2);
+            expect(design.connections.length).toEqual(2);
             expect(design.connections[0].id).toEqual("conn-1");
             expect(design.connections[1].id).toEqual("conn-2");
+        });
+
+        it("should generate unique ids even after connections were removed", () => {
+            service.addConnection("battery-1", "poi-1");
+            service.addConnection("poi-1", "battery-1");
+            service.removeConnection("conn-1");
+            service.addConnection("battery-1", "poi-1");
+            const design = service.getDesign();
+            expect(design.connections.map((c) => c.id)).toEqual(["conn-2", "conn-3"]);
         });
     });
 
@@ -156,13 +186,39 @@ describe("PlantDesignService", () => {
         it("should remove the connection by id", () => {
             service.removeConnection("conn-1");
             const design = service.getDesign();
-            expect(design.connections).toHaveLength(0);
+            expect(design.connections.length).toEqual(0);
         });
 
         it("should not throw when removing a non-existent connection", () => {
             expect(() => service.removeConnection("non-existent")).not.toThrow();
             const design = service.getDesign();
-            expect(design.connections).toHaveLength(1);
+            expect(design.connections.length).toEqual(1);
+        });
+    });
+
+    describe("#updateConnectionLabel", () => {
+        beforeEach(() => {
+            service.addDevice(DeviceType.BATTERY, 0, 0);
+            service.addDevice(DeviceType.POI, 100, 100);
+            service.addConnection("battery-1", "poi-1");
+        });
+
+        it("should update the label of a connection", () => {
+            service.updateConnectionLabel("conn-1", "Main busbar");
+            const design = service.getDesign();
+            expect(design.connections[0].label).toEqual("Main busbar");
+        });
+
+        it("should update updatedAt", () => {
+            const before = service.getDesign().updatedAt;
+            service.updateConnectionLabel("conn-1", "Main busbar");
+            const after = service.getDesign().updatedAt;
+            expect(after >= before).toBeTrue();
+        });
+
+        it("should not throw for an unknown connection id", () => {
+            expect(() => service.updateConnectionLabel("non-existent", "Label")).not.toThrow();
+            expect(service.getDesign().connections[0].label).toEqual("");
         });
     });
 
@@ -178,7 +234,7 @@ describe("PlantDesignService", () => {
             const before = service.getDesign().updatedAt;
             service.updateDesignMeta("Name", "Desc");
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
     });
 
@@ -189,7 +245,7 @@ describe("PlantDesignService", () => {
             const json = service.exportToJson();
             const parsed = JSON.parse(json);
             expect(parsed.name).toEqual("Export Test");
-            expect(parsed.devices).toHaveLength(1);
+            expect(parsed.devices.length).toEqual(1);
             expect(parsed.devices[0].id).toEqual("inverter-1");
         });
     });
@@ -212,19 +268,17 @@ describe("PlantDesignService", () => {
         });
 
         it("should return false for invalid JSON", () => {
-            const result = service.importFromJson("not json");
-            expect(result).toBeFalse();
+            expect(service.importFromJson("not json")).toBeFalse();
         });
 
         it("should return false for null/empty input", () => {
-            expect(service.importFromJson(null!)).toBeFalse();
+            expect(service.importFromJson(null as unknown as string)).toBeFalse();
             expect(service.importFromJson("")).toBeFalse();
         });
 
         it("should return false for missing required fields", () => {
             const invalidJson = JSON.stringify({ name: "No devices array" });
-            const result = service.importFromJson(invalidJson);
-            expect(result).toBeFalse();
+            expect(service.importFromJson(invalidJson)).toBeFalse();
         });
     });
 
@@ -237,7 +291,6 @@ describe("PlantDesignService", () => {
             const revokeSpy = spyOn(URL, "revokeObjectURL");
             spyOn(URL, "createObjectURL").and.returnValue("blob:url");
 
-            // Mock the anchor element
             const mockAnchor = {
                 href: "",
                 download: "",
@@ -284,7 +337,7 @@ describe("PlantDesignService", () => {
             const before = service.getDesign().updatedAt;
             service.setDeployStatus("battery-1", "success");
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
     });
 
@@ -303,7 +356,7 @@ describe("PlantDesignService", () => {
             const before = service.getDesign().updatedAt;
             service.setComponentId("battery-1", "ess0");
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
     });
 
@@ -322,11 +375,18 @@ describe("PlantDesignService", () => {
             expect(design.devices[1].deployError).toBeNull();
         });
 
+        it("should set the given error for all devices", () => {
+            service.setAllDeployStatus("failed", "Deployment failed and was rolled back.");
+            const design = service.getDesign();
+            expect(design.devices[0].deployError).toEqual("Deployment failed and was rolled back.");
+            expect(design.devices[1].deployError).toEqual("Deployment failed and was rolled back.");
+        });
+
         it("should update updatedAt", () => {
             const before = service.getDesign().updatedAt;
             service.setAllDeployStatus("success");
             const after = service.getDesign().updatedAt;
-            expect(after).toBeGreaterThanOrEqual(before);
+            expect(after >= before).toBeTrue();
         });
     });
 });

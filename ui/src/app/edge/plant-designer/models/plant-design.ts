@@ -19,7 +19,6 @@ export interface PlantDevice {
     readonly width: number;
     readonly height: number;
     readonly properties: { [key: string]: string | number | boolean };
-    readonly connectedDeviceIds: string[];
     readonly componentId: string | null;
     readonly deployStatus: DeployStatus;
     readonly deployError: string | null;
@@ -150,7 +149,6 @@ export const DEVICE_TYPE_REGISTRY: DeviceTypeInfo[] = [
         defaultProperties: {
             mode: "MANUAL_ON",
             power: -2500,
-            "ess.id": "ess0",
         },
         width: 140,
         height: 90,
@@ -177,11 +175,21 @@ export function createEmptyPlantDesign(name: string): PlantDesign {
     };
 }
 
+/**
+ * Creates a new device.
+ *
+ * @param id Unique device ID, e.g. "battery-1"
+ * @param type The device type; determines size, defaults and Edge mapping
+ * @param x Canvas x position
+ * @param y Canvas y position
+ * @param properties Optional property overrides, merged over the device type defaults
+ */
 export function createDevice(
     id: string,
     type: DeviceType,
     x: number,
     y: number,
+    properties?: { [key: string]: string | number | boolean },
 ): PlantDevice {
     const info = getDeviceTypeInfo(type);
     return {
@@ -193,8 +201,7 @@ export function createDevice(
         y,
         width: info.width,
         height: info.height,
-        properties: { ...info.defaultProperties },
-        connectedDeviceIds: [],
+        properties: { ...info.defaultProperties, ...properties },
         componentId: null,
         deployStatus: "idle",
         deployError: null,

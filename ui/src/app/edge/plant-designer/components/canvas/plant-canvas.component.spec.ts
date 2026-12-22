@@ -1,122 +1,223 @@
+import { LOCALE_ID, signal, WritableSignal } from "@angular/core";
 import { ComponentFixture, TestBed } from "@angular/core/testing";
-import { TranslateService } from "@ngx-translate/core";
+import { By } from "@angular/platform-browser";
+import { AlertController, AlertOptions } from "@ionic/angular";
+import { provideTranslateLoader, provideTranslateService, TranslateService } from "@ngx-translate/core";
+import { Edge } from "src/app/shared/components/edge/edge";
+import { DummyConfig } from "src/app/shared/components/edge/edgeconfig.spec";
+import { JsonrpcResponseSuccess } from "src/app/shared/jsonrpc/base";
+import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
+import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { Service } from "src/app/shared/service/service";
 import { Websocket } from "src/app/shared/service/websocket";
-import { EdgeDeployService } from "../../services/edge-deploy-service";
+import { Language, MyTranslateLoader } from "src/app/shared/type/language";
+import { Role } from "src/app/shared/type/role";
+import { PlantDesign, PlantDevice, DeviceType, createConnection, createDevice, createEmptyPlantDesign, } from "../../models/plant-design";
+import { DeployEntry, EdgeDeployService } from "../../services/edge-deploy-service";
 import { PlantDesignService } from "../../services/plant-design-service";
 import { PlantCanvasComponent } from "./plant-canvas.component";
+
+const SUCCESS_RESPONSE: JsonrpcResponseSuccess = { id: "test-response", jsonrpc: "2.0", result: {} };
+
+interface AlertDismissResult {
+    role?: string;
+    data?: unknown;
+}
+
+interface AlertMock {
+    present(): Promise<void>;
+    onDidDismiss(): Promise<AlertDismissResult>;
+}
+
+interface AlertControllerMock {
+    create(options: AlertOptions): Promise<AlertMock>;
+}
+
+function createTestDesign(): PlantDesign {
+    return {
+        ...createEmptyPlantDesign("Test Plant"),
+        devices: [
+            createDevice("battery-1", DeviceType.BATTERY, 100, 100),
+            createDevice("poi-1", DeviceType.POI, 400, 100),
+        ],
+    };
+}
+
+/** Simulates a change event from a text input. */
+function createChangeEvent(value: string): Event {
+    const event = new Event("change");
+    Object.defineProperty(event, "target", { get: () => ({ value }) });
+    return event;
+}
+
+/** Simulates a mouseup on a device node or on empty canvas space. */
+function createMouseUpEvent(target: SVGElement | HTMLElement): MouseEvent {
+    const event = new MouseEvent("mouseup");
+    Object.defineProperty(event, "currentTarget", { value: target });
+    return event;
+}
+
+function svgGroupFor(deviceId: string): SVGElement {
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    group.setAttribute("data-device-id", deviceId);
+    return group;
+}
 
 describe("PlantCanvasComponent", () => {
     let component: PlantCanvasComponent;
     let fixture: ComponentFixture<PlantCanvasComponent>;
+    let translate: TranslateService;
 
+    let designSignal: WritableSignal<PlantDesign>;
+    let currentEdgeSignal: WritableSignal<Edge | null>;
     let mockDesignService: jasmine.SpyObj<PlantDesignService>;
     let mockDeployService: jasmine.SpyObj<EdgeDeployService>;
     let mockWebsocket: jasmine.SpyObj<Websocket>;
     let mockService: jasmine.SpyObj<Service>;
-    let mockTranslate: jasmine.SpyObj<TranslateService>;
+    let mockAlert: jasmine.SpyObj<AlertMock>;
+    let mockAlertController: jasmine.SpyObj<AlertControllerMock>;
 
-    const mockDesign = {
-        name: "Test Plant",
-        description: "",
-        devices: [
-            {
-                id: "battery-1",
-                type: "battery",
-                vendor: "",
-                model: "",
-                x: 100,
-                y: 100,
-                width: 120,
-                height: 80,
-                properties: { capacity: 10000, maxPower: 10000 },
-                connectedDeviceIds: [],
-            },
-        ],
-        connections: [],
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-    };
+    beforeEach(async () => {
+        designSignal = signal<PlantDesign>(createTestDesign());
+        mockDesignService = jasmine.createSpyObj<PlantDesignService>(
+            "PlantDesignService",
+            [
+                "getDesign",
+                "setDesign",
+                "newDesign",
+                "addDevice",
+                "removeDevice",
+                "updateDevice",
+                "addConnection",
+                "removeConnection",
+                "updateDesignMeta",
+                "updateConnectionLabel",
+                "exportToJson",
+                "importFromJson",
+                "downloadJson",
+                "setDeployStatus",
+                "setComponentId",
+                "setAllDeployStatus",
+            ],
+            { design: designSignal },
+        );
 
-    beforeEach(() => {
-        mockDesignService = jasmine.createSpyObj("PlantDesignService", [
-            "getDesign", "setDesign", "newDesign", "addDevice", "removeDevice",
-            "updateDevice", "addConnection", "removeConnection", "updateDesignMeta",
-            "exportToJson", "importFromJson", "downloadJson",
-            "setDeployStatus", "setComponentId", "setAllDeployStatus",
+        mockDeployService = jasmine.createSpyObj<EdgeDeployService>("EdgeDeployService", [
+            "deployRequests",
+            "rollbackRequests",
+            "deleteRequest",
         ]);
-        mockDesignService.getDesign.and.returnValue(mockDesign);
+        mockDeployService.deployRequests.and.returnValue({
+            entries: [],
+            deviceComponentIds: new Map<string, string>(),
+        });
 
-        mockDeployService = jasmine.createSpyObj("EdgeDeployService", ["deployRequests", "rollbackRequests", "deleteRequest"]);
-        mockDeployService.deployRequests.and.returnValue({ requests: [], deviceComponentIds: new Map<string, string>() });
+        mockWebsocket = jasmine.createSpyObj<Websocket>("Websocket", ["sendRequest"]);
+        mockWebsocket.sendRequest.and.resolveTo(SUCCESS_RESPONSE);
 
-        mockWebsocket = jasmine.createSpyObj("Websocket", ["sendRequest"]);
-        mockWebsocket.sendRequest.and.returnValue(Promise.resolve({}));
+        currentEdgeSignal = signal<Edge | null>(DummyConfig.dummyEdge({ role: Role.ADMIN }));
+        mockService = jasmine.createSpyObj<Service>("Service", ["toast"], { currentEdge: currentEdgeSignal });
+        mockService.toast.and.resolveTo(undefined);
 
-        mockService = jasmine.createSpyObj("Service", ["getCurrentEdge", "toast"]);
-        mockService.getCurrentEdge.and.returnValue(Promise.resolve({ id: "edge-1" } as any));
-        mockService.toast.and.returnValue(Promise.resolve());
+        mockAlert = jasmine.createSpyObj<AlertMock>("Alert", ["present", "onDidDismiss"]);
+        mockAlert.present.and.resolveTo(undefined);
+        mockAlert.onDidDismiss.and.resolveTo({ role: "cancel" });
+        mockAlertController = jasmine.createSpyObj<AlertControllerMock>("AlertController", ["create"]);
+        mockAlertController.create.and.resolveTo(mockAlert);
 
-        mockTranslate = jasmine.createSpyObj("TranslateService", ["instant"]);
-        mockTranslate.instant.and.callFake((key: string) => key);
-
-        TestBed.configureTestingModule({
+        await TestBed.configureTestingModule({
             imports: [PlantCanvasComponent],
             providers: [
+                provideTranslateService({
+                    loader: provideTranslateLoader(MyTranslateLoader),
+                    fallbackLang: Language.DEFAULT.key,
+                }),
+                TranslateService,
+                { provide: LOCALE_ID, useValue: Language.DEFAULT.key },
                 { provide: PlantDesignService, useValue: mockDesignService },
                 { provide: EdgeDeployService, useValue: mockDeployService },
                 { provide: Websocket, useValue: mockWebsocket },
                 { provide: Service, useValue: mockService },
-                { provide: TranslateService, useValue: mockTranslate },
+                { provide: AlertController, useValue: mockAlertController },
             ],
-        });
-
-        fixture = TestBed.createComponent(PlantCanvasComponent);
-        component = fixture.componentInstance;
+        })
+            .compileComponents()
+            .then(() => {
+                translate = TestBed.inject(TranslateService);
+                void translate.use(Language.DEFAULT.key);
+                fixture = TestBed.createComponent(PlantCanvasComponent);
+                component = fixture.componentInstance;
+            });
     });
 
     it("should create", () => {
         expect(component).toBeTruthy();
     });
 
-    describe("#design signal", () => {
-        it("should initialize from the design service", () => {
+    describe("#design", () => {
+        it("should initialize from the design service signal", () => {
             expect(component.design().name).toEqual("Test Plant");
-            expect(component.design().devices).toHaveLength(1);
+            expect(component.design().devices.length).toEqual(2);
         });
 
         it("should refresh when the service design changes", () => {
-            const newDesign = { ...mockDesign, name: "Updated" };
-            mockDesignService.getDesign.and.returnValue(newDesign);
-            // Trigger the effect by running change detection
-            fixture.detectChanges();
+            designSignal.set({ ...createTestDesign(), name: "Updated" });
             expect(component.design().name).toEqual("Updated");
         });
     });
 
+    it("should disable the deploy button when there are no devices", () => {
+        designSignal.set(createEmptyPlantDesign("Empty"));
+        fixture.detectChanges();
+        const deployButton = fixture.debugElement.query(By.css('ion-button[color="primary"]'));
+        expect(deployButton?.properties["disabled"]).toBe(true);
+    });
+
     describe("#onAddDevice", () => {
-        it("should delegate to the design service", () => {
-            component.onAddDevice("battery");
-            expect(mockDesignService.addDevice).toHaveBeenCalledWith("battery", 100, 100);
+        it("should delegate to the design service with a default position", () => {
+            component.onAddDevice(DeviceType.BATTERY);
+            expect(mockDesignService.addDevice).toHaveBeenCalledWith(DeviceType.BATTERY, 100, 100);
+        });
+
+        it("should offset the position for each existing device", () => {
+            designSignal.set({
+                ...createTestDesign(),
+                devices: [
+                    createDevice("meter-1", DeviceType.METER, 0, 0),
+                    createDevice("meter-2", DeviceType.METER, 0, 0),
+                ],
+            });
+            component.onAddDevice(DeviceType.BATTERY);
+            expect(mockDesignService.addDevice).toHaveBeenCalledWith(DeviceType.BATTERY, 160, 160);
         });
     });
 
     describe("#onDeleteDevice", () => {
-        it("should remove the device and clear selection if it was selected", () => {
+        it("should remove the device and clear selection if it was selected", async () => {
+            mockAlert.onDidDismiss.and.resolveTo({ role: "destructive" });
             component.selectedDeviceId.set("battery-1");
-            component.onDeleteDevice("battery-1");
+            await component.onDeleteDevice("battery-1");
             expect(mockDesignService.removeDevice).toHaveBeenCalledWith("battery-1");
             expect(component.selectedDeviceId()).toBeNull();
         });
 
-        it("should not clear selection if a different device is selected", () => {
-            component.selectedDeviceId.set("other-device");
-            component.onDeleteDevice("battery-1");
-            expect(component.selectedDeviceId()).toEqual("other-device");
+        it("should keep the selection when the confirmation is cancelled", async () => {
+            mockAlert.onDidDismiss.and.resolveTo({ role: "cancel" });
+            component.selectedDeviceId.set("battery-1");
+            await component.onDeleteDevice("battery-1");
+            expect(mockDesignService.removeDevice).not.toHaveBeenCalled();
+            expect(component.selectedDeviceId()).toEqual("battery-1");
+        });
+
+        it("should not clear selection if a different device is selected", async () => {
+            mockAlert.onDidDismiss.and.resolveTo({ role: "destructive" });
+            component.selectedDeviceId.set("poi-1");
+            await component.onDeleteDevice("battery-1");
+            expect(component.selectedDeviceId()).toEqual("poi-1");
         });
     });
 
-    describe("#onDeviceClick", () => {
+    describe("#onDeviceClick / #onCanvasClick", () => {
         it("should set the selected device and stop propagation", () => {
             const event = new MouseEvent("click");
             spyOn(event, "stopPropagation");
@@ -124,178 +225,23 @@ describe("PlantCanvasComponent", () => {
             expect(component.selectedDeviceId()).toEqual("battery-1");
             expect(event.stopPropagation).toHaveBeenCalled();
         });
-    });
 
-    describe("#onCanvasClick", () => {
         it("should clear the selected device", () => {
             component.selectedDeviceId.set("battery-1");
             component.onCanvasClick();
             expect(component.selectedDeviceId()).toBeNull();
         });
-    });
 
-    describe("#onDeviceMouseDown", () => {
-        it("should start dragging and stop propagation", () => {
-            const event = new MouseEvent("mousedown", { clientX: 150, clientY: 200 });
-            spyOn(event, "stopPropagation");
-            component.onDeviceMouseDown("battery-1", event);
-            expect(event.stopPropagation).toHaveBeenCalled();
-        });
-    });
-
-    describe("#onStartConnection", () => {
-        it("should set connecting state and source device", () => {
-            component.onStartConnection("battery-1");
-            // The component tracks these privately, so we verify via subsequent behavior
-            expect(component).toBeTruthy();
-        });
-    });
-
-    describe("#onCompleteConnection", () => {
-        it("should add a connection between two different devices", () => {
-            component.onStartConnection("battery-1");
-            // Add a second device to connect to
-            mockDesignService.getDesign.and.returnValue({
-                ...mockDesign,
-                devices: [...mockDesign.devices, { ...mockDesign.devices[0], id: "poi-1", type: "poi" }],
-            });
-            component.onCompleteConnection("poi-1");
-            expect(mockDesignService.addConnection).toHaveBeenCalledWith("battery-1", "poi-1");
-        });
-
-        it("should not add a connection to the same device", () => {
-            component.onStartConnection("battery-1");
-            component.onCompleteConnection("battery-1");
-            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
-        });
-
-        it("should not add a duplicate connection", () => {
-            const designWithConnection = {
-                ...mockDesign,
-                connections: [{ id: "conn-1", sourceDeviceId: "battery-1", targetDeviceId: "poi-1", label: "" }],
-            };
-            mockDesignService.getDesign.and.returnValue(designWithConnection);
-            component.onStartConnection("battery-1");
-            component.onCompleteConnection("poi-1");
-            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
-        });
-    });
-
-    describe("#onDeleteConnection", () => {
-        it("should delegate to the design service", () => {
-            component.onDeleteConnection("conn-1");
-            expect(mockDesignService.removeConnection).toHaveBeenCalledWith("conn-1");
-        });
-    });
-
-    describe("#isDeviceSelected", () => {
-        it("should return true for the selected device", () => {
-            component.selectedDeviceId.set("battery-1");
-            expect(component.isDeviceSelected("battery-1")).toBeTrue();
-            expect(component.isDeviceSelected("other")).toBeFalse();
-        });
-    });
-
-    describe("#deployToEdge", () => {
-        it("should send deploy requests to the websocket and show success toast", async () => {
-            const mockRequests = [{ method: "createComponentConfig" }] as any;
-            mockDeployService.deployRequests.and.returnValue({
-                requests: mockRequests,
-                deviceComponentIds: new Map<string, string>(),
-            });
-
-            await component.deployToEdge();
-
-            expect(mockService.getCurrentEdge).toHaveBeenCalled();
-            expect(mockDeployService.deployRequests).toHaveBeenCalledWith(mockDesign);
-            expect(mockWebsocket.sendRequest).toHaveBeenCalledWith(mockRequests[0]);
-            expect(mockService.toast).toHaveBeenCalledWith(
-                "PLANT_DESIGN.DEPLOY_SUCCESS",
-                "success",
-            );
-        });
-
-        it("should show error toast when no edge is selected", async () => {
-            mockService.getCurrentEdge.and.returnValue(Promise.resolve(null));
-
-            await component.deployToEdge();
-
-            expect(mockWebsocket.sendRequest).not.toHaveBeenCalled();
-            expect(mockService.toast).toHaveBeenCalledWith(
-                "PLANT_DESIGN.NO_EDGE_SELECTED",
-                "danger",
-            );
-        });
-
-        it("should show error toast when a deploy request fails", async () => {
-            mockDeployService.deployRequests.and.returnValue({
-                requests: [{ method: "createComponentConfig" } as any],
-                deviceComponentIds: new Map<string, string>(),
-            });
-            mockWebsocket.sendRequest.and.returnValue(Promise.reject("network error"));
-
-            await component.deployToEdge();
-
-            expect(mockService.toast).toHaveBeenCalledWith(
-                "PLANT_DESIGN.DEPLOY_FAILED",
-                "danger",
-            );
-        });
-
-        it("should disable deploy button when no devices exist", () => {
-            mockDesignService.getDesign.and.returnValue({ ...mockDesign, devices: [] });
-            // Access the template binding through the component's design signal
-            expect(component.design().devices.length).toEqual(0);
-        });
-
-        it("should mark all devices as deploying and re-import component ids on success", async () => {
-            mockDeployService.deployRequests.and.returnValue({
-                requests: [{ method: "createComponentConfig" } as any],
-                deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
-            });
-
-            await component.deployToEdge();
-
-            expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith("deploying");
-            expect(mockWebsocket.sendRequest).toHaveBeenCalledWith({ method: "createComponentConfig" });
-            expect(mockDesignService.setComponentId).toHaveBeenCalledWith("battery-1", "ess0");
-            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("battery-1", "success", null);
-            expect(mockService.toast).toHaveBeenCalledWith(
-                "PLANT_DESIGN.DEPLOY_SUCCESS",
-                "success",
-            );
-            expect(component.isDeploying()).toBeFalse();
-        });
-
-        it("should rollback and mark devices as failed when a deploy request fails", async () => {
-            mockDeployService.deployRequests.and.returnValue({
-                requests: [{ method: "createComponentConfig" } as any],
-                deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
-            });
-            mockDeployService.rollbackRequests.and.returnValue([{ method: "deleteComponentConfig" } as any]);
-            mockWebsocket.sendRequest.and.returnValue(Promise.reject("network error"));
-
-            await component.deployToEdge();
-
-            expect(mockDeployService.rollbackRequests).toHaveBeenCalled();
-            expect(mockWebsocket.sendRequest).toHaveBeenCalledWith({ method: "deleteComponentConfig" });
-            expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith("failed", "Deploy failed. Rolled back.");
-            expect(mockService.toast).toHaveBeenCalledWith("PLANT_DESIGN.DEPLOY_FAILED", "danger");
-            expect(component.isDeploying()).toBeFalse();
+        it("should close an open context menu", () => {
+            component.contextMenuPosition.set({ x: 10, y: 10 });
+            component.contextMenuTarget.set("battery-1");
+            component.onCanvasClick();
+            expect(component.contextMenuPosition()).toBeNull();
+            expect(component.contextMenuTarget()).toBeNull();
         });
     });
 
     describe("#selectAll / #selectNone / #isDeviceMultiSelected", () => {
-        beforeEach(() => {
-            mockDesignService.getDesign.and.returnValue({
-                ...mockDesign,
-                devices: [
-                    { ...mockDesign.devices[0], id: "battery-1" },
-                    { ...mockDesign.devices[0], id: "poi-1", type: "poi" },
-                ],
-            });
-        });
-
         it("should select all devices", () => {
             component.selectAll();
             expect(component.selectedDeviceIds().size).toEqual(2);
@@ -315,126 +261,288 @@ describe("PlantCanvasComponent", () => {
         });
 
         it("should select none when there are no devices", () => {
-            mockDesignService.getDesign.and.returnValue({ ...mockDesign, devices: [] });
+            designSignal.set(createEmptyPlantDesign("Empty"));
             component.selectAll();
             expect(component.selectedDeviceIds().size).toEqual(0);
             expect(component.selectedDeviceId()).toBeNull();
         });
     });
 
+    describe("#onStartConnection / #onDeviceMouseUp", () => {
+        it("should add a connection when the mouse is released over another device", () => {
+            component.onStartConnection("battery-1");
+            component.onDeviceMouseUp(createMouseUpEvent(svgGroupFor("poi-1")));
+            expect(mockDesignService.addConnection).toHaveBeenCalledWith("battery-1", "poi-1");
+        });
+
+        it("should not add a connection when the mouse is released over the source device", () => {
+            component.onStartConnection("battery-1");
+            component.onDeviceMouseUp(createMouseUpEvent(svgGroupFor("battery-1")));
+            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
+        });
+
+        it("should cancel the connection when the mouse is released on empty canvas space", () => {
+            component.onStartConnection("battery-1");
+            component.onDeviceMouseUp(createMouseUpEvent(document.createElement("div")));
+            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
+        });
+
+        it("should not add a duplicate connection", () => {
+            designSignal.set({
+                ...createTestDesign(),
+                connections: [createConnection("conn-1", "battery-1", "poi-1", "")],
+            });
+            component.onStartConnection("battery-1");
+            component.onDeviceMouseUp(createMouseUpEvent(svgGroupFor("poi-1")));
+            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
+        });
+
+        it("should cancel an in-progress connection on Escape", () => {
+            component.onStartConnection("battery-1");
+            component.onKeydown(new KeyboardEvent("keydown", { key: "Escape" }));
+            component.onCompleteConnection("poi-1");
+            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("#onCompleteConnection", () => {
+        it("should not add a connection to the same device", () => {
+            component.onStartConnection("battery-1");
+            component.onCompleteConnection("battery-1");
+            expect(mockDesignService.addConnection).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("#onDeleteConnection", () => {
+        it("should delegate to the design service", () => {
+            component.onDeleteConnection("conn-1");
+            expect(mockDesignService.removeConnection).toHaveBeenCalledWith("conn-1");
+        });
+    });
+
+    describe("#onEditConnectionLabel", () => {
+        it("should update the connection label on confirm", async () => {
+            mockAlert.onDidDismiss.and.resolveTo({ role: "confirm", data: { values: { label: "Main busbar" } } });
+            await component.onEditConnectionLabel("conn-1", new MouseEvent("click"));
+            expect(mockDesignService.updateConnectionLabel).toHaveBeenCalledWith("conn-1", "Main busbar");
+        });
+
+        it("should not update the connection label on cancel", async () => {
+            mockAlert.onDidDismiss.and.resolveTo({ role: "cancel" });
+            await component.onEditConnectionLabel("conn-1", new MouseEvent("click"));
+            expect(mockDesignService.updateConnectionLabel).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("#onVendorChange / #onModelChange", () => {
+        it("should update the vendor via the design service", () => {
+            component.onVendorChange("battery-1", "ACME");
+            expect(mockDesignService.updateDevice).toHaveBeenCalledWith("battery-1", { vendor: "ACME" });
+        });
+
+        it("should update the model via the design service", () => {
+            component.onModelChange("battery-1", "Bat 3000");
+            expect(mockDesignService.updateDevice).toHaveBeenCalledWith("battery-1", { model: "Bat 3000" });
+        });
+    });
+
+    describe("#onPropertyChange", () => {
+        it("should record a translated error for an invalid numeric property", () => {
+            component.onPropertyChange("battery-1", "capacity", createChangeEvent("not-a-number"));
+            expect(component.getPropertyError("battery-1", "capacity")).toEqual("Please enter a valid number");
+            expect(mockDesignService.updateDevice).not.toHaveBeenCalled();
+        });
+
+        it("should store a valid numeric property as a number", () => {
+            component.onPropertyChange("battery-1", "capacity", createChangeEvent("5000"));
+            expect(mockDesignService.updateDevice).toHaveBeenCalledWith("battery-1", {
+                properties: { capacity: 5000, maxPower: 10000 },
+            });
+            expect(component.getPropertyError("battery-1", "capacity")).toBeNull();
+        });
+
+        it("should allow clearing a numeric property", () => {
+            component.onPropertyChange("battery-1", "capacity", createChangeEvent(""));
+            expect(mockDesignService.updateDevice).toHaveBeenCalledWith("battery-1", {
+                properties: { capacity: "", maxPower: 10000 },
+            });
+            expect(component.getPropertyError("battery-1", "capacity")).toBeNull();
+        });
+
+        it("should keep non-numeric properties as strings", () => {
+            component.onPropertyChange("battery-1", "vendor", createChangeEvent("ACME"));
+            expect(mockDesignService.updateDevice).toHaveBeenCalledWith("battery-1", {
+                properties: { vendor: "ACME", capacity: 10000, maxPower: 10000 },
+            });
+        });
+    });
+
     describe("#onKeydown", () => {
-        it("should clear selection and connection state on Escape", () => {
+        it("should clear the selection on Escape", () => {
             component.selectedDeviceId.set("battery-1");
             component.selectedDeviceIds.set(new Set<string>(["battery-1"]));
-            component.isConnecting = true;
-            component.connectionSourceDeviceId = "battery-1";
             component.contextMenuPosition.set({ x: 10, y: 10 });
-
-            const event = new KeyboardEvent("keydown", { key: "Escape" });
-            spyOn(event, "preventDefault");
-            component.onKeydown(event);
-
-            expect(component.isConnecting).toBeFalse();
-            expect(component.connectionSourceDeviceId).toEqual("");
+            component.onKeydown(new KeyboardEvent("keydown", { key: "Escape" }));
             expect(component.selectedDeviceId()).toBeNull();
             expect(component.selectedDeviceIds().size).toEqual(0);
             expect(component.contextMenuPosition()).toBeNull();
         });
 
         it("should delete the selected device on Delete key", () => {
+            spyOn(component, "onDeleteDevice").and.resolveTo(undefined);
             component.selectedDeviceId.set("battery-1");
-            spyOn(component, "onDeleteDevice").and.stub();
-
-            const event = new KeyboardEvent("keydown", { key: "Delete" });
-            spyOn(event, "preventDefault");
-            component.onKeydown(event);
-
-            expect(event.preventDefault).toHaveBeenCalled();
+            component.onKeydown(new KeyboardEvent("keydown", { key: "Delete" }));
             expect(component.onDeleteDevice).toHaveBeenCalledWith("battery-1");
         });
 
         it("should delete the selected device on Backspace key", () => {
+            spyOn(component, "onDeleteDevice").and.resolveTo(undefined);
             component.selectedDeviceId.set("battery-1");
-            spyOn(component, "onDeleteDevice").and.stub();
-
-            const event = new KeyboardEvent("keydown", { key: "Backspace" });
-            spyOn(event, "preventDefault");
-            component.onKeydown(event);
-
+            component.onKeydown(new KeyboardEvent("keydown", { key: "Backspace" }));
             expect(component.onDeleteDevice).toHaveBeenCalledWith("battery-1");
         });
 
-        it("should do nothing on a non-shortcut key", () => {
+        it("should not delete a device when the key was pressed inside an input field", () => {
+            spyOn(component, "onDeleteDevice");
+            const input = document.createElement("input");
+            const event = new KeyboardEvent("keydown", { key: "Backspace" });
+            Object.defineProperty(event, "target", { value: input });
             component.selectedDeviceId.set("battery-1");
-            spyOn(component, "onDeleteDevice").and.stub();
-
-            const event = new KeyboardEvent("keydown", { key: "Enter" });
             component.onKeydown(event);
+            expect(component.onDeleteDevice).not.toHaveBeenCalled();
+        });
 
+        it("should do nothing on a non-shortcut key", () => {
+            spyOn(component, "onDeleteDevice");
+            component.selectedDeviceId.set("battery-1");
+            component.onKeydown(new KeyboardEvent("keydown", { key: "Enter" }));
             expect(component.onDeleteDevice).not.toHaveBeenCalled();
         });
     });
 
-    describe("#onPropertyChange", () => {
-        beforeEach(() => {
-            component.selectedDeviceId.set("battery-1");
+    describe("#deployToEdge", () => {
+        const entryFor = (componentId: string): DeployEntry => ({
+            request: new CreateComponentConfigRequest({
+                factoryPid: "Simulator.EssSymmetric.Reacting",
+                properties: [{ name: "id", value: componentId }],
+            }),
+            componentId,
         });
 
-        it("should record an error for an invalid numeric property", () => {
-            const event = new Event("change");
-            Object.defineProperty(event, "target", {
-                get: () => ({ value: "not-a-number" }),
-            });
-            component.onPropertyChange("battery-1", "capacity", event as any);
+        it("should show an error toast when no edge is selected", async () => {
+            currentEdgeSignal.set(null);
+            await component.deployToEdge();
+            expect(mockWebsocket.sendRequest).not.toHaveBeenCalled();
+            expect(mockService.toast).toHaveBeenCalledWith("No Edge selected. Please select an Edge first.", "danger");
+        });
 
-            expect(component.getPropertyError("battery-1", "capacity")).toEqual(
-                "PLANT_DESIGN.ERROR_INVALID_NUMBER",
+        it("should show an error toast when the design has an unresolved device reference", async () => {
+            mockDeployService.deployRequests.and.throwError(new Error("unresolved reference"));
+            await component.deployToEdge();
+            expect(mockWebsocket.sendRequest).not.toHaveBeenCalled();
+            expect(mockService.toast).toHaveBeenCalledWith(
+                "The plant design cannot be deployed: a device reference could not be resolved.",
+                "danger",
             );
         });
 
-        it("should clear the error for a valid numeric property", () => {
-            component.onPropertyChange("battery-1", "capacity", { target: { value: "5000" } } as any);
-            expect(component.getPropertyError("battery-1", "capacity")).toBeNull();
+        it("should send deploy requests, store component ids and show a success toast", async () => {
+            const batteryEntry = entryFor("ess0");
+            mockDeployService.deployRequests.and.returnValue({
+                entries: [batteryEntry],
+                deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
+            });
+
+            await component.deployToEdge();
+
+            expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith("deploying");
+            expect(mockWebsocket.sendRequest).toHaveBeenCalledWith(batteryEntry.request);
+            expect(mockDesignService.setComponentId).toHaveBeenCalledWith("battery-1", "ess0");
+            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("battery-1", "success", null);
+            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("poi-1", "idle");
+            expect(mockService.toast).toHaveBeenCalledWith(
+                'Plant design deployed to Edge "edge0" (1 component(s)).',
+                "success",
+            );
+            expect(component.isDeploying()).toBeFalse();
         });
 
-        it("should allow an empty value for a numeric property", () => {
-            component.onPropertyChange("battery-1", "capacity", { target: { value: "" } } as any);
-            expect(component.getPropertyError("battery-1", "capacity")).toBeNull();
+        it("should rollback created components when a deploy request fails", async () => {
+            const batteryEntry = entryFor("ess0");
+            mockDeployService.deployRequests.and.returnValue({
+                entries: [batteryEntry],
+                deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
+            });
+            const rollbackRequest = new DeleteComponentConfigRequest({ componentId: "ess0" });
+            mockDeployService.rollbackRequests.and.returnValue([rollbackRequest]);
+            mockWebsocket.sendRequest.and.returnValues(
+                Promise.reject(new Error("network error")),
+                Promise.resolve(SUCCESS_RESPONSE),
+            );
+
+            await component.deployToEdge();
+
+            expect(mockDeployService.rollbackRequests).toHaveBeenCalledWith(["ess0"]);
+            expect(mockWebsocket.sendRequest).toHaveBeenCalledWith(rollbackRequest);
+            expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith(
+                "failed",
+                "Deployment failed and was rolled back.",
+            );
+            expect(mockService.toast).toHaveBeenCalledWith("Failed to deploy plant design.", "danger");
+            expect(component.isDeploying()).toBeFalse();
         });
 
-        it("should not flag non-numeric properties", () => {
-            component.onPropertyChange("battery-1", "vendor", { target: { value: "any-text" } } as any);
-            expect(component.getPropertyError("battery-1", "vendor")).toBeNull();
+        it("should report an incomplete rollback when deleting created components fails", async () => {
+            const batteryEntry = entryFor("ess0");
+            mockDeployService.deployRequests.and.returnValue({
+                entries: [batteryEntry],
+                deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
+            });
+            mockDeployService.rollbackRequests.and.returnValue([
+                new DeleteComponentConfigRequest({ componentId: "ess0" }),
+            ]);
+            mockWebsocket.sendRequest.and.rejectWith(new Error("network error"));
+
+            await component.deployToEdge();
+
+            expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith(
+                "failed",
+                "Deployment failed. Rollback incomplete: some components could not be deleted.",
+            );
+            expect(mockService.toast).toHaveBeenCalledWith("Failed to deploy plant design.", "danger");
         });
     });
 
     describe("#getDeviceDeployStatus / #getDeviceDeployError", () => {
         beforeEach(() => {
-            mockDesignService.getDesign.and.returnValue({
-                ...mockDesign,
-                devices: [
-                    { ...mockDesign.devices[0], id: "battery-1", deployStatus: "success", deployError: null },
-                    { ...mockDesign.devices[0], id: "poi-1", type: "poi", deployStatus: "failed", deployError: "boom" },
-                ],
-            });
+            const battery: PlantDevice = {
+                ...createDevice("battery-1", DeviceType.BATTERY, 100, 100),
+                deployStatus: "failed",
+                deployError: "boom",
+            };
+            const poi: PlantDevice = {
+                ...createDevice("poi-1", DeviceType.POI, 400, 100),
+                deployStatus: "success",
+            };
+            designSignal.set({ ...createTestDesign(), devices: [battery, poi] });
         });
 
         it("should return the deploy status for a device", () => {
-            expect(component.getDeviceDeployStatus("battery-1")).toEqual("success");
-            expect(component.getDeviceDeployStatus("poi-1")).toEqual("failed");
+            expect(component.getDeviceDeployStatus("battery-1")).toEqual("failed");
+            expect(component.getDeviceDeployStatus("poi-1")).toEqual("success");
             expect(component.getDeviceDeployStatus("unknown")).toEqual("idle");
         });
 
         it("should return the deploy error for a device", () => {
-            expect(component.getDeviceDeployError("battery-1")).toBeNull();
-            expect(component.getDeviceDeployError("poi-1")).toEqual("boom");
+            expect(component.getDeviceDeployError("battery-1")).toEqual("boom");
+            expect(component.getDeviceDeployError("poi-1")).toBeNull();
             expect(component.getDeviceDeployError("unknown")).toBeNull();
         });
     });
 
     describe("context menu", () => {
-        it("should open and close the context menu", () => {
-            component.onContextMenu(new MouseEvent("mousedown"), "battery-1");
+        it("should open and close the context menu", async () => {
+            await component.onContextMenu(new MouseEvent("contextmenu"), "battery-1");
             expect(component.contextMenuPosition()).not.toBeNull();
             expect(component.contextMenuTarget()).toEqual("battery-1");
 
@@ -444,31 +552,59 @@ describe("PlantCanvasComponent", () => {
         });
 
         it("should delete the targeted device from the context menu", async () => {
-            spyOn(component, "onDeleteDevice").and.stub();
+            mockAlert.onDidDismiss.and.resolveTo({ role: "destructive" });
             await component.onContextMenuDelete("battery-1");
             expect(component.contextMenuPosition()).toBeNull();
-            expect(component.onDeleteDevice).toHaveBeenCalledWith("battery-1");
+            expect(mockDesignService.removeDevice).toHaveBeenCalledWith("battery-1");
         });
 
         it("should select all from the context menu", () => {
-            spyOn(component, "selectAll").and.stub();
+            spyOn(component, "selectAll");
             component.onContextMenuSelectAll();
             expect(component.contextMenuPosition()).toBeNull();
             expect(component.selectAll).toHaveBeenCalled();
         });
 
         it("should select none from the context menu", () => {
-            spyOn(component, "selectNone").and.stub();
+            spyOn(component, "selectNone");
             component.onContextMenuSelectNone();
             expect(component.contextMenuPosition()).toBeNull();
             expect(component.selectNone).toHaveBeenCalled();
         });
     });
 
-    describe("#getConnectionSourceX / #getConnectionSourceY", () => {
-        it("should return 0 when no source device is set", () => {
+    describe("#connectionsWithPoints / #getConnectionSource", () => {
+        it("should compute connection line endpoints from the device centers", () => {
+            designSignal.set({
+                ...createTestDesign(),
+                connections: [createConnection("conn-1", "battery-1", "poi-1", "")],
+            });
+            const [conn] = component.connectionsWithPoints;
+            expect(conn.x1).toEqual(160);
+            expect(conn.y1).toEqual(140);
+            expect(conn.x2).toEqual(460);
+            expect(conn.y2).toEqual(140);
+        });
+
+        it("should fall back to 0/0 for connections to missing devices", () => {
+            designSignal.set({
+                ...createTestDesign(),
+                connections: [createConnection("conn-1", "battery-1", "unknown", "")],
+            });
+            const [conn] = component.connectionsWithPoints;
+            expect(conn.x2).toEqual(0);
+            expect(conn.y2).toEqual(0);
+        });
+
+        it("should return 0 when no connection source device is set", () => {
             expect(component.getConnectionSourceX()).toEqual(0);
             expect(component.getConnectionSourceY()).toEqual(0);
+        });
+
+        it("should return the center of the connection source device", () => {
+            component.onStartConnection("battery-1");
+            expect(component.getConnectionSourceX()).toEqual(160);
+            expect(component.getConnectionSourceY()).toEqual(140);
         });
     });
 });
