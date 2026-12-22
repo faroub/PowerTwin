@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, inject, signal, Signal, viewChild, WritableSignal, } from "@angular/core";
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, inject, signal, Signal, viewChild, WritableSignal, } from "@angular/core";
 import { FormsModule } from "@angular/forms";
 import { AlertController } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
@@ -53,7 +53,7 @@ export class PlantCanvasComponent {
     private readonly translate: TranslateService = inject(TranslateService);
     private readonly alertController: AlertController = inject(AlertController);
 
-    private readonly canvasSvg = viewChild<SVGSVGElement>("canvasSvg");
+    private readonly canvasSvg = viewChild<ElementRef<SVGSVGElement>>("canvasSvg");
 
     private isDragging = false;
     private dragStart: Point = { x: 0, y: 0 };
@@ -497,7 +497,7 @@ export class PlantCanvasComponent {
     }
 
     private clientToSvgPoint(clientX: number, clientY: number): Point {
-        const svg = this.canvasSvg();
+        const svg = this.canvasSvg()?.nativeElement;
         const ctm = svg?.getScreenCTM();
         if (svg == null || ctm == null) {
             return { x: clientX, y: clientY };

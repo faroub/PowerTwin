@@ -284,27 +284,24 @@ describe("PlantDesignService", () => {
 
     describe("#downloadJson", () => {
         it("should create a download link and click it", () => {
-            const createElementSpy = spyOn(document, "createElement").and.callThrough();
+            // A real anchor element is required: document.body.appendChild rejects mock objects
+            const anchor = document.createElement("a");
+            const clickSpy = spyOn(anchor, "click");
+            const createElementSpy = spyOn(document, "createElement").and.callFake((tagName: string) =>
+                tagName === "a" ? anchor : document.createElement(tagName),
+            );
             const appendChildSpy = spyOn(document.body, "appendChild").and.callThrough();
             const removeChildSpy = spyOn(document.body, "removeChild").and.callThrough();
-            const clickSpy = jasmine.createSpy("click");
             const revokeSpy = spyOn(URL, "revokeObjectURL");
             spyOn(URL, "createObjectURL").and.returnValue("blob:url");
-
-            const mockAnchor = {
-                href: "",
-                download: "",
-                click: clickSpy,
-            } as unknown as HTMLAnchorElement;
-            createElementSpy.and.returnValue(mockAnchor);
 
             service.downloadJson("test-design");
 
             expect(createElementSpy).toHaveBeenCalledWith("a");
-            expect(mockAnchor.download).toEqual("test-design.json");
+            expect(anchor.download).toEqual("test-design.json");
             expect(clickSpy).toHaveBeenCalled();
-            expect(appendChildSpy).toHaveBeenCalledWith(mockAnchor);
-            expect(removeChildSpy).toHaveBeenCalledWith(mockAnchor);
+            expect(appendChildSpy).toHaveBeenCalledWith(anchor);
+            expect(removeChildSpy).toHaveBeenCalledWith(anchor);
             expect(revokeSpy).toHaveBeenCalledWith("blob:url");
         });
     });

@@ -2,6 +2,9 @@
 
 This comprehensive guide details how to use **OpenEMS (Edge, Backend, UI)** and operate the **two user simulators** created to dynamically simulate active power ($P$), reactive power ($Q$), grid load, solar PV generation, and battery State of Charge (SoC).
 
+> For a verified step-by-step local setup (Edge + UI + simulators + Plant Designer), see
+> **[Local Testing Guide](LOCAL_TESTING.md)**.
+
 ---
 
 ## 1. Introduction to OpenEMS Architecture
@@ -92,7 +95,11 @@ java -jar build/openems-backend.jar
 
 ## 3. Configuring OpenEMS Edge Simulation Pipeline
 
-To set up the simulated battery, grid meter, load profile, and setpoint controllers on OpenEMS Edge via Felix Web Console (`http://localhost:8080/system/console/configMgr`):
+To set up the simulated battery, grid meter, load profile, and setpoint controllers on OpenEMS Edge via Felix Web Console (`http://localhost:8080/system/console/configMgr`).
+
+> **Shortcut:** `tools/bootstrap-edge-simulator.sh` creates the required components
+> (1 and 3–8) in one step via the console's REST API. The optional 2, 9 and 10 are
+> not needed for local testing.
 
 1. **Scheduler All Alphabetically** (`Scheduler.AllAlphabetically`):
    - ID: `scheduler0` | Enabled: `true`
@@ -100,7 +107,7 @@ To set up the simulated battery, grid meter, load profile, and setpoint controll
    - ID: `ctrlDebugLog0` | Enabled: `true`
 3. **Controller Api Websocket** (`Controller.Api.Websocket`):
    - ID: `ctrlApiWebsocket0` | Port: `8085`
-4. **Simulator Datasource CSV** (`Simulator.Datasource.CSV`):
+4. **Simulator Datasource CSV Predefined** (`Simulator.Datasource.CSV.Predefined`):
    - ID: `datasource0` | Source: `H0_HOUSEHOLD_SUMMER_WEEKDAY_STANDARD_LOAD_PROFILE`
 5. **Simulator GridMeter Acting** (`Simulator.GridMeter.Acting`):
    - ID: `meter0` | Datasource-ID: `datasource0`
@@ -159,8 +166,11 @@ From the `ui/` directory:
 
 ```bash
 cd ui
-./node_modules/.bin/ng serve -c openems-edge-dev
+node node_modules/@angular/cli/bin/ng.js serve -c openems-edge-dev
 ```
+
+(The `node_modules/.bin/ng` shim is broken in this checkout — invoke the CLI entry
+point directly as shown. See `doc/LOCAL_TESTING.md` for the full local setup.)
 
 ### Accessing the Integrated Simulator
 
@@ -218,34 +228,44 @@ Open your browser and navigate to:
 
 ### 3. Direct Channel Overrides (`setChannelValue`)
 
+> **Verified limitation:** with the simulator components above, `setChannelValue`
+> works **only on write channels**. `meter0/ActivePower` is read-only and
+> `datasource0/Value` does not exist, so those writes are rejected by the Edge.
+> The ESS does expose write channels — e.g. `SetActivePowerEquals`:
+
 ```json
 {
   "jsonrpc": "2.0",
   "id": 3,
   "method": "setChannelValue",
   "params": {
-    "componentId": "meter0",
-    "channelId": "ActivePower",
-    "value": 3500
+    "componentId": "ess0",
+    "channelId": "SetActivePowerEquals",
+    "value": -2500
   }
 }
 ```
+
+Other writable ESS channels: `SetActivePowerLessOrEquals`,
+`SetActivePowerGreaterOrEquals`, `SetReactivePowerEquals`,
+`SetReactivePowerLessOrEquals`, `SetReactivePowerGreaterOrEquals`. The name
+`SetActivePowerEqualsOrLess` does not exist.
 
 ---
 
 ## 7. Summary Table
 
-| Feature                       | Standalone Web Simulator (Option B)                                                                         | Integrated Angular UI Simulator (Option A)                                                            |
-| :---------------------------- | :---------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| **Path**                      | [`tools/ui-simulator/index.html`](/home/faroub/dev_projects/Projects/openems/tools/ui-simulator/index.html) | [`ui/src/app/edge/simulator/`](/home/faroub/dev_projects/Projects/openems/ui/src/app/edge/simulator/) |
-| **Technology**                | HTML5, Modern CSS, Vanilla JS                                                                               | Angular 22, Ionic 8, TypeScript                                                                       |
-| **Dependencies**              | None (Runs directly in browser)                                                                             | OpenEMS UI (`npm start` / `ng serve`)                                                                 |
-| **Best For**                  | QA engineers, automated testing, external HIL                                                               | In-app user control, Angular developers                                                               |
-| **Route / URL**               | `file:///path/to/tools/ui-simulator/index.html`                                                             | `http://localhost:4200/simulator` or `http://localhost:4200/device/0/simulator`                       |
-| **WebSocket Target**          | Edge (`:8085`) or Backend (`:8082`)                                                                         | Backend (`:8082`) via Angular services                                                                |
-| **Connection Status**         | WebSocket connected/disconnected badge                                                                      | Connection status badge + Edge/Websocket state                                                        |
-| **JSON-RPC Log**              | Real-time protocol terminal                                                                                 | Real-time JSON-RPC request/response log                                                               |
-| **Error Handling**            | Logged to terminal                                                                                          | Error alert + auto-clearing error messages                                                            |
-| **Telemetry**                 | P, Q, SoC, Grid, Consumption                                                                                | P, Q, SoC, Grid, Consumption + System State                                                           |
-| **Presets**                   | Max Charge, Max Discharge, Peak Shaving, Solar Peak, Off-Grid                                               | + Reset Defaults                                                                                      |
-| **datasource0 Value Channel** | Sent to meter0 and datasource0                                                                              | Sent to meter0 and datasource0                                                                        |
+| Feature                       | Standalone Web Simulator (Option B)                                                                                                  | Integrated Angular UI Simulator (Option A)                                                            |
+| :---------------------------- | :----------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| **Path**                      | [`tools/ui-simulator/index.html`](/home/faroub/dev_projects/Projects/openems/tools/ui-simulator/index.html)                          | [`ui/src/app/edge/simulator/`](/home/faroub/dev_projects/Projects/openems/ui/src/app/edge/simulator/) |
+| **Technology**                | HTML5, Modern CSS, Vanilla JS                                                                                                        | Angular 22, Ionic 8, TypeScript                                                                       |
+| **Dependencies**              | None (Runs directly in browser)                                                                                                      | OpenEMS UI (`npm start` / `ng serve`)                                                                 |
+| **Best For**                  | QA engineers, automated testing, external HIL                                                                                        | In-app user control, Angular developers                                                               |
+| **Route / URL**               | `file:///path/to/tools/ui-simulator/index.html`                                                                                      | `http://localhost:4200/simulator` or `http://localhost:4200/device/0/simulator`                       |
+| **WebSocket Target**          | Edge (`:8085`) or Backend (`:8082`)                                                                                                  | Backend (`:8082`) via Angular services                                                                |
+| **Connection Status**         | WebSocket connected/disconnected badge                                                                                               | Connection status badge + Edge/Websocket state                                                        |
+| **JSON-RPC Log**              | Real-time protocol terminal                                                                                                          | Real-time JSON-RPC request/response log                                                               |
+| **Error Handling**            | Logged to terminal                                                                                                                   | Error alert + auto-clearing error messages                                                            |
+| **Telemetry**                 | P, Q, SoC, Grid, Consumption                                                                                                         | P, Q, SoC, Grid, Consumption + System State                                                           |
+| **Presets**                   | Max Charge, Max Discharge, Peak Shaving, Solar Peak, Off-Grid                                                                        | + Reset Defaults                                                                                      |
+| **datasource0 Value Channel** | Sent to `meter0` and `datasource0` — rejected by Edge (read-only/undefined channel); grid load follows the `datasource0` CSV profile | Sent to `meter0` and `datasource0` — same rejection; see `doc/LOCAL_TESTING.md`                       |

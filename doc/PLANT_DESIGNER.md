@@ -79,8 +79,8 @@ ui/src/app/edge/plant-designer/
 
 ### Routing
 
-| Route | Description |
-|-------|-------------|
+| Route                            | Description                                                           |
+| -------------------------------- | --------------------------------------------------------------------- |
 | `/device/:edgeId/plant-designer` | Plant Designer within an Edge context (mirrors the Simulator pattern) |
 
 A navigation menu entry `MENU.PLANT_DESIGN` ("Plant Designer") appears under the Edge context in the app sidebar. It is visible to users that are at least `INSTALLER` or service users, because deployment modifies Edge component configurations.
@@ -91,23 +91,24 @@ A navigation menu entry `MENU.PLANT_DESIGN` ("Plant Designer") appears under the
 
 Each device type in `DEVICE_TYPE_REGISTRY` (`plant-design.ts:53`) maps to visual properties and, optionally, an Edge OSGi factory PID:
 
-| Device Type | Label | Edge Factory PID | Creates Edge Component? |
-|-------------|-------|------------------|--------------------------|
-| `BATTERY` | Battery (ESS) | `Simulator.EssSymmetric.Reacting` | ✅ Yes |
-| `POI` | POI (Grid Connection) | `Simulator.GridMeter.Acting` | ✅ Yes |
-| `CONTROLLER_L1` | Controller L1 (Plant) | `Controller.Ess.Balancing` | ✅ Yes |
-| `CONTROLLER_L2` | Controller L2 (Device) | `Controller.Ess.FixActivePower` | ✅ Yes |
-| `INVERTER` | Inverter | — | ❌ Visual only |
-| `TRANSFORMER` | Transformer | — | ❌ Visual only |
-| `AC_COMBINER` | AC Combiner | — | ❌ Visual only |
-| `METER` | Meter | — | ❌ Visual only |
-| `RTU` | RTU | — | ❌ Visual only |
+| Device Type     | Label                  | Edge Factory PID                  | Creates Edge Component? |
+| --------------- | ---------------------- | --------------------------------- | ----------------------- |
+| `BATTERY`       | Battery (ESS)          | `Simulator.EssSymmetric.Reacting` | ✅ Yes                  |
+| `POI`           | POI (Grid Connection)  | `Simulator.GridMeter.Acting`      | ✅ Yes                  |
+| `CONTROLLER_L1` | Controller L1 (Plant)  | `Controller.Ess.Balancing`        | ✅ Yes                  |
+| `CONTROLLER_L2` | Controller L2 (Device) | `Controller.Ess.FixActivePower`   | ✅ Yes                  |
+| `INVERTER`      | Inverter               | —                                 | ❌ Visual only          |
+| `TRANSFORMER`   | Transformer            | —                                 | ❌ Visual only          |
+| `AC_COMBINER`   | AC Combiner            | —                                 | ❌ Visual only          |
+| `METER`         | Meter                  | —                                 | ❌ Visual only          |
+| `RTU`           | RTU                    | —                                 | ❌ Visual only          |
 
 Devices without a factory PID are visual-only placeholders in the topology — they are rendered on the canvas but produce no JSON-RPC requests on deploy.
 
 ### Cross-Device Property Resolution
 
 Controller properties that reference other devices (e.g. `ess.id`, `meter_id`, `ess_id`) are resolved during deployment:
+
 - The source device's property value (a device ID like `battery-1`) is looked up in the generated `deviceComponentIds` map.
 - The resolved Edge component ID (e.g. `ess0`) replaces the device ID in the deployed properties.
 - If the referenced device has no Edge component (no factory PID), `deployRequests` throws so that no broken configuration is written to the Edge. Values that do not reference a device of the design (e.g. an existing external component ID) are passed through unchanged.
@@ -151,11 +152,11 @@ This allows a `Controller.Ess.FixActivePower` to reference a specific battery co
 
 The `PlantDesignService` provides JSON round-tripping:
 
-| Method | Purpose |
-|--------|---------|
-| `exportToJson()` | Serialize the current design to a formatted JSON string |
-| `importFromJson(json)` | Parse and validate a JSON design; returns `true` on success |
-| `downloadJson(filename)` | Browser download of the design as a `.json` file |
+| Method                   | Purpose                                                     |
+| ------------------------ | ----------------------------------------------------------- |
+| `exportToJson()`         | Serialize the current design to a formatted JSON string     |
+| `importFromJson(json)`   | Parse and validate a JSON design; returns `true` on success |
+| `downloadJson(filename)` | Browser download of the design as a `.json` file            |
 
 Example exported design:
 
@@ -194,7 +195,12 @@ Example exported design:
     }
   ],
   "connections": [
-    { "id": "conn-1", "sourceDeviceId": "battery-1", "targetDeviceId": "poi-1", "label": "" }
+    {
+      "id": "conn-1",
+      "sourceDeviceId": "battery-1",
+      "targetDeviceId": "poi-1",
+      "label": ""
+    }
   ],
   "createdAt": "2026-12-20T...",
   "updatedAt": "2026-12-20T..."
@@ -302,18 +308,21 @@ ui/src/app/edge/plant-designer/
 ### What to Test
 
 **PlantDesignService:**
+
 - `addDevice` / `removeDevice` / `updateDevice` — devices array updates immutably, `updatedAt` changes
 - `addConnection` / `removeConnection` — connections array updates, orphaned connections removed on device delete
 - `exportToJson` / `importFromJson` / `downloadJson` — JSON round-trip fidelity
 - `getDesign` returns current signal value
 
 **EdgeDeployService:**
+
 - `deployRequests(design)` — produces one request per mapped device (create for new devices, update for devices that already have a component ID)
 - Factory PID mapping — battery → `Simulator.EssSymmetric.Reacting`, POI → `Simulator.GridMeter.Acting`, etc.
 - Cross-device reference resolution — `ess.id` on controller L2 resolves to generated battery component ID; unresolved references throw
 - `rollbackRequests(componentIds)` / `deleteRequest(componentId)` — produce `deleteComponentConfig` requests
 
 **PlantCanvasComponent:**
+
 - Drag updates device x/y coordinates
 - Port click sets `isConnecting` and draws in-progress line
 - Completing a connection adds to `design.connections`
@@ -322,15 +331,24 @@ ui/src/app/edge/plant-designer/
 
 ### Running Tests
 
-Karma tests could not be executed in this environment (no Chrome/Chromium browser binary is installed). Run them from a machine with Chrome:
+Karma tests require a Chromium binary and Node ≥ 22.22.3 (the Angular CLI hard-checks the version). One-time setup on this machine, done once and persistent:
+
+- Chromium installed via snap: `sudo snap install chromium` → `/snap/bin/chromium` (auto-updated)
+- Node v22.24.0 installed under `/opt/node-22.24.0` with symlinks in `/usr/local/bin` (the apt `nodejs` 22.22.1 stays untouched)
+- `export CHROME_BIN=/snap/bin/chromium` added to `~/.bashrc` (interactive shells only; export it explicitly in non-interactive/CI shells)
 
 ```bash
-# From ui/
-npm test -- --watch=false --browsers=ChromeHeadlessCI
+# From ui/ — npm test works directly once CHROME_BIN is set
+npm test -- --no-watch --no-progress --browsers=ChromeHeadlessCI
 
-# Or target a specific spec
-npx ng test --include="**/plant-designer/**/*.spec.ts"
+# Or invoke the CLI explicitly (the node_modules/.bin/ng shim is broken)
+node node_modules/@angular/cli/bin/ng.js test --no-watch --no-progress --browsers=ChromeHeadlessCI
+
+# Or target a specific spec set
+node node_modules/@angular/cli/bin/ng.js test --include='**/plant-designer/**/*.spec.ts' --no-watch --no-progress --browsers=ChromeHeadlessCI
 ```
+
+Result: all 115 plant-designer specs pass; the full UI suite (877 specs) also passes.
 
 ### Running Lint
 
@@ -350,17 +368,19 @@ node node_modules/eslint/bin/eslint.js "src/app/edge/plant-designer/**/*.ts"
 
 ## Validation
 
-| Check | Tool | Status |
-|-------|------|--------|
-| Code formatting | Prettier (`prettier --check`) | ✅ Pass |
-| TypeScript lint | ESLint | ✅ Pass (0 errors) |
-| Translation keys | `lint:i18n` | ✅ Pass |
-| TypeScript compile | `node node_modules/typescript/lib/tsc.js --noEmit -p tsconfig.app.json` / `tsconfig.spec.json` | ✅ Pass |
-| Unit tests | `npm test` | ❓ Not executed in this environment (no Chrome) |
+| Check                | Tool                                                                                           | Status                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Code formatting      | Prettier (`prettier --check`)                                                                  | ✅ Pass                                                            |
+| TypeScript lint      | ESLint                                                                                         | ✅ Pass (0 errors)                                                 |
+| Translation keys     | `lint:i18n`                                                                                    | ✅ Pass                                                            |
+| TypeScript compile   | `node node_modules/typescript/lib/tsc.js --noEmit -p tsconfig.app.json` / `tsconfig.spec.json` | ✅ Pass                                                            |
+| AOT template compile | `ngc -p tsconfig.app.json` (and with `strictTemplates: true` on the plant-designer files)      | ✅ Pass                                                            |
+| Unit tests           | Karma + headless Chrome (see above)                                                            | ✅ Pass — 115 plant-designer specs, 877 specs in the full UI suite |
 
 Notes:
-- The `node_modules/.bin/tsc` shim is broken in this environment; run TypeScript via `node node_modules/typescript/lib/tsc.js` instead.
-- `tsc` reports one pre-existing error in `src/app/edge/simulator/simulator.component.ts` (a `States` import that exists on `develop` as well and is unrelated to this feature).
+
+- The `node_modules/.bin/tsc` and `.bin/ng` shims are broken in this environment; run the underlying tools directly (`node node_modules/typescript/lib/tsc.js`, `node node_modules/@angular/cli/bin/ng.js`).
+- Running the specs caught one real production bug that static checks missed: `viewChild("canvasSvg")` returns an `ElementRef`, not the `SVGSVGElement` — the context-menu coordinate conversion now reads `.nativeElement`.
 
 ---
 

@@ -5,7 +5,7 @@ import { AlertController, AlertOptions } from "@ionic/angular";
 import { provideTranslateLoader, provideTranslateService, TranslateService } from "@ngx-translate/core";
 import { Edge } from "src/app/shared/components/edge/edge";
 import { DummyConfig } from "src/app/shared/components/edge/edgeconfig.spec";
-import { JsonrpcResponseSuccess } from "src/app/shared/jsonrpc/base";
+import { JsonrpcRequest, JsonrpcResponseSuccess } from "src/app/shared/jsonrpc/base";
 import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
 import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { Service } from "src/app/shared/service/service";
@@ -170,11 +170,12 @@ describe("PlantCanvasComponent", () => {
         designSignal.set(createEmptyPlantDesign("Empty"));
         fixture.detectChanges();
         const deployButton = fixture.debugElement.query(By.css('ion-button[color="primary"]'));
-        expect(deployButton?.properties["disabled"]).toBe(true);
+        expect(deployButton?.nativeElement.disabled).toBe(true);
     });
 
     describe("#onAddDevice", () => {
         it("should delegate to the design service with a default position", () => {
+            designSignal.set(createEmptyPlantDesign("Empty"));
             component.onAddDevice(DeviceType.BATTERY);
             expect(mockDesignService.addDevice).toHaveBeenCalledWith(DeviceType.BATTERY, 100, 100);
         });
@@ -458,7 +459,7 @@ describe("PlantCanvasComponent", () => {
             expect(mockDesignService.setAllDeployStatus).toHaveBeenCalledWith("deploying");
             expect(mockWebsocket.sendRequest).toHaveBeenCalledWith(batteryEntry.request);
             expect(mockDesignService.setComponentId).toHaveBeenCalledWith("battery-1", "ess0");
-            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("battery-1", "success", null);
+            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("battery-1", "success");
             expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("poi-1", "idle");
             expect(mockService.toast).toHaveBeenCalledWith(
                 'Plant design deployed to Edge "edge0" (1 component(s)).',
@@ -469,15 +470,18 @@ describe("PlantCanvasComponent", () => {
 
         it("should rollback created components when a deploy request fails", async () => {
             const batteryEntry = entryFor("ess0");
+            const poiEntry = entryFor("meter0");
             mockDeployService.deployRequests.and.returnValue({
-                entries: [batteryEntry],
+                entries: [batteryEntry, poiEntry],
                 deviceComponentIds: new Map<string, string>([["battery-1", "ess0"]]),
             });
             const rollbackRequest = new DeleteComponentConfigRequest({ componentId: "ess0" });
             mockDeployService.rollbackRequests.and.returnValue([rollbackRequest]);
-            mockWebsocket.sendRequest.and.returnValues(
-                Promise.reject(new Error("network error")),
-                Promise.resolve(SUCCESS_RESPONSE),
+            mockWebsocket.sendRequest.and.callFake(
+                <T extends JsonrpcResponseSuccess>(request: JsonrpcRequest): Promise<T> =>
+                    request === poiEntry.request
+                        ? Promise.reject<T>(new Error("network error"))
+                        : (Promise.resolve(SUCCESS_RESPONSE) as Promise<T>),
             );
 
             await component.deployToEdge();
