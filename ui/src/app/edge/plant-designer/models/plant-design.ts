@@ -133,7 +133,7 @@ export const DEVICE_TYPE_REGISTRY: DeviceTypeInfo[] = [
         label: "Controller L1 (Plant)",
         icon: "settings-outline",
         color: "#6366f1",
-        edgeFactoryPid: "Controller.Ess.Balancing",
+        edgeFactoryPid: "Controller.Symmetric.Balancing",
         defaultProperties: {
             targetGridSetpoint: 0,
         },

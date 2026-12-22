@@ -95,14 +95,40 @@ describe("EdgeDeployService", () => {
             expect(result.deviceComponentIds.get("bat-1")).toEqual("ess7");
         });
 
-        it("should resolve ess.id reference to the battery's component id in controller L2", () => {
+        it("should resolve ess_id reference to the battery's component id in controller L2", () => {
             const design = designWith(
                 createDevice("bat-1", DeviceType.BATTERY, 0, 0),
-                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 200, 200, { "ess.id": "bat-1" }),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 200, 200, { ess_id: "bat-1" }),
             );
             const result = service.deployRequests(design);
 
-            expect(propertyValue(result.entries[1].request, "ess.id")).toEqual("ess0");
+            expect(propertyValue(result.entries[1].request, "ess_id")).toEqual("ess0");
+        });
+
+        it("should assign unique component ids per type even when device ids share a trailing digit", () => {
+            const design = designWith(
+                createDevice("bat-0", DeviceType.BATTERY, 0, 0),
+                createDevice("bat-1", DeviceType.BATTERY, 100, 0),
+                createDevice("bat-2", DeviceType.BATTERY, 200, 0),
+            );
+            const result = service.deployRequests(design);
+
+            expect(result.entries.length).toEqual(3);
+            expect(result.entries.map((e) => e.componentId)).toEqual(["ess0", "ess1", "ess2"]);
+        });
+
+        it("should exclude id from updateComponentConfig properties", () => {
+            const design = designWith({
+                ...createDevice("bat-1", DeviceType.BATTERY, 0, 0),
+                componentId: "ess7",
+                properties: { ...createDevice("bat-1", DeviceType.BATTERY, 0, 0).properties, id: "should-be-ignored" },
+            });
+            const result = service.deployRequests(design);
+
+            expect(result.entries.length).toEqual(1);
+            const request = result.entries[0].request as UpdateComponentConfigRequest;
+            expect(request.method).toEqual("updateComponentConfig");
+            expect(propertyValue(request, "id")).toBeUndefined();
         });
 
         it("should resolve meter_id reference to the POI's component id", () => {
@@ -117,17 +143,17 @@ describe("EdgeDeployService", () => {
 
         it("should keep external component references unchanged", () => {
             const design = designWith(
-                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 0, 0, { "ess.id": "essExternal" }),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 0, 0, { ess_id: "essExternal" }),
             );
             const result = service.deployRequests(design);
 
-            expect(propertyValue(result.entries[0].request, "ess.id")).toEqual("essExternal");
+            expect(propertyValue(result.entries[0].request, "ess_id")).toEqual("essExternal");
         });
 
         it("should throw for a reference to a device without an Edge component", () => {
             const design = designWith(
                 createDevice("inv-1", DeviceType.INVERTER, 0, 0),
-                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 100, 100, { "ess.id": "inv-1" }),
+                createDevice("ctrl-1", DeviceType.CONTROLLER_L2, 100, 100, { ess_id: "inv-1" }),
             );
             expect(() => service.deployRequests(design)).toThrowError(/inv-1/);
         });

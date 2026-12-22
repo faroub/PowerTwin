@@ -5,8 +5,8 @@ import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/del
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
 import { PlantDesign, PlantDevice, DeviceType, getDeviceTypeInfo } from "../models/plant-design";
 
-/** Device properties whose value references another device of the design. */
-const REFERENCE_PROPERTIES = ["ess.id", "meter_id", "ess_id"];
+/** Device properties whose value references another device of the design (OSGi config property names, snake_case). */
+const REFERENCE_PROPERTIES = ["ess_id", "meter_id"];
 
 /** One request to send to the Edge plus the Edge component ID it refers to. */
 export interface DeployEntry {
@@ -65,7 +65,9 @@ export class EdgeDeployService {
                 entries.push({
                     request: new UpdateComponentConfigRequest({
                         componentId,
-                        properties: Object.entries(properties).map(([name, value]) => ({ name, value })),
+                        properties: Object.entries(properties)
+                            .filter(([name]) => name !== "id")
+                            .map(([name, value]) => ({ name, value })),
                     }),
                     componentId,
                 });
@@ -101,26 +103,27 @@ export class EdgeDeployService {
 
     /**
      * Maps every device with an Edge factory PID to a component ID. Existing component IDs from previous deployments
-     * are kept.
+     * are kept. New component IDs are derived deterministically using a monotonic counter per device-type prefix, so
+     * devices whose IDs share a trailing digit (e.g. "battery-0" and "battery-1") no longer collide.
      */
     private buildComponentIdMap(design: PlantDesign): Map<string, string> {
         const deviceComponentIds = new Map<string, string>();
-        let fallbackIndex = 0;
+        const typeCounters = new Map<string, number>();
         for (const device of design.devices) {
             const info = getDeviceTypeInfo(device.type);
             if (info.edgeFactoryPid == null) {
                 continue;
             }
-            deviceComponentIds.set(device.id, device.componentId ?? this.generateComponentId(device, fallbackIndex++));
+            deviceComponentIds.set(device.id, device.componentId ?? this.generateComponentId(device, typeCounters));
         }
         return deviceComponentIds;
     }
 
-    private generateComponentId(device: PlantDevice, fallbackIndex: number): string {
+    private generateComponentId(device: PlantDevice, typeCounters: Map<string, number>): string {
         const prefix = this.getComponentPrefix(device.type);
-        const suffix = /(\d+)$/.exec(device.id)?.[1];
-        const index = suffix != null ? Number(suffix) - 1 : fallbackIndex;
-        return `${prefix}${Math.max(0, index)}`;
+        const next = (typeCounters.get(prefix) ?? 0) + 1;
+        typeCounters.set(prefix, next);
+        return `${prefix}${next - 1}`;
     }
 
     private getComponentPrefix(type: DeviceType): string {

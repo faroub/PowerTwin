@@ -95,7 +95,7 @@ Each device type in `DEVICE_TYPE_REGISTRY` (`plant-design.ts:53`) maps to visual
 | --------------- | ---------------------- | --------------------------------- | ----------------------- |
 | `BATTERY`       | Battery (ESS)          | `Simulator.EssSymmetric.Reacting` | ✅ Yes                  |
 | `POI`           | POI (Grid Connection)  | `Simulator.GridMeter.Acting`      | ✅ Yes                  |
-| `CONTROLLER_L1` | Controller L1 (Plant)  | `Controller.Ess.Balancing`        | ✅ Yes                  |
+| `CONTROLLER_L1` | Controller L1 (Plant)  | `Controller.Symmetric.Balancing`  | ✅ Yes                  |
 | `CONTROLLER_L2` | Controller L2 (Device) | `Controller.Ess.FixActivePower`   | ✅ Yes                  |
 | `INVERTER`      | Inverter               | —                                 | ❌ Visual only          |
 | `TRANSFORMER`   | Transformer            | —                                 | ❌ Visual only          |
