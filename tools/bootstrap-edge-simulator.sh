@@ -6,8 +6,12 @@
 # Requires: curl, python3, Edge running on localhost:8080 (admin:admin).
 #
 # Note: component configurations created this way are held in memory by the
-# OSGi Configuration Admin; they do not survive an Edge restart. Re-run this
-# script after every restart.
+# OSGi Configuration Admin; they do not survive an Edge restart. This script is
+# NOT idempotent — it always creates components, so run it only against a FRESH
+# Edge (stop/start the Edge first); re-running it on a live Edge that already has
+# these components creates duplicates (e.g. two meter0/ess0), which break lookup
+# by id. On the minipc setup, run it on the minipc (localhost:8080 there); from
+# your laptop use the minipc IP for the console.
 
 set -u
 

@@ -148,6 +148,15 @@ This allows a `Controller.Ess.FixActivePower` to reference a specific battery co
    - No Edge selected: `No Edge selected. Please select an Edge first.`
    - Unresolved device reference: `The plant design cannot be deployed: a device reference could not be resolved.`
 
+> **Target Edge & restarting the simulation:** Deploy goes to the Edge the UI is
+> currently connected to (`service.currentEdge()`) over the UI's WebSocket — in the
+> minipc/laptop setup, open the UI via the minipc IP so this is the minipc Edge
+> (edgeId `0`). Deployed components are OSGi configs held in memory, so an Edge
+> restart (see **Restarting the simulation** in `LOCAL_TESTING.md`) removes them:
+> re-run **Deploy to Edge** after re-bootstrapping. Unlike the bootstrap script,
+> re-deploying the same design **updates** the existing components (deterministic
+> IDs) instead of duplicating them.
+
 ### Import / Export
 
 The `PlantDesignService` provides JSON round-tripping:
@@ -432,6 +441,7 @@ Keys use `UPPER_SNAKE_CASE` and are validated by `lint:i18n`. The `DEPLOY_SUCCES
 - **No undo/redo**: Design mutations are immediate; there is no history stack.
 - **Canvas size fixed**: SVG is 1200×800 with a grid background; the viewport scrolls but the canvas does not auto-expand.
 - **Position sync**: Dragging updates `designService` on every `mousemove` event (no debouncing).
+- **Edge-side components are in-memory**: Deployed plant components are OSGi configs held in memory by the Edge, so they are lost when the Edge restarts — re-deploy the design after restarting the simulation (see `LOCAL_TESTING.md` → Restarting the simulation).
 
 ---
 

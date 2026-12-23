@@ -4,7 +4,9 @@ How to run the full OpenEMS Edge stack locally — Edge + Angular UI + the user-
 simulators and the Plant Designer — and verify each interface end to end.
 
 Everything below was verified on this machine (Linux, Java 25, Node 22.24.0). All
-URLs assume everything runs on `localhost`.
+URLs assume everything runs on `localhost`. If the Edge + UI run on a minipc and
+you browse from a separate laptop, see **Distributed setup**; and to bring the
+simulation back up after a restart, see **Restarting the simulation**.
 
 ---
 
@@ -26,6 +28,36 @@ Prebuilt jars are in `build/`: `openems-edge.jar` and `openems-backend.jar`. Onl
 > node node_modules/@angular/cli/bin/ng.js <command>      # instead of ng <command>
 > node node_modules/typescript/lib/tsc.js <args>          # instead of tsc <args>
 > ```
+
+---
+
+## Distributed setup (minipc runs Edge + UI; laptop is the client)
+
+Everything above assumes a single host (`localhost`). If the **Edge and the Angular
+UI run on a minipc** but you browse from a **separate laptop**, keep these rules
+in mind — the UI reaches the Edge over WebSocket, and that endpoint is derived
+from the page URL, not a fixed setting:
+
+- Minipc `192.168.178.45` runs the **Edge** (Felix `:8080`, WebSocket `:8085`) and
+  the **`ng serve` UI** (`:4200`). Your laptop `192.168.178.22` is just the
+  browser/client.
+- Run the Edge, the bootstrap, and `ng serve` **on the minipc** (where
+  `localhost:8080` / `:4200` are correct). From the laptop, open the UI using the
+  **minipc's IP**.
+- The `openems-edge-dev` UI builds its Edge URL as
+  `ws://<location.hostname>:8085`
+  (`ui/src/themes/openems/environments/edge-dev.ts`) — i.e. the **same host the
+  browser used to load the UI**. So always open it as
+  `http://192.168.178.45:4200/...` from the laptop — **not** `localhost` on the
+  laptop and not via a host-changing proxy. Otherwise the browser tries
+  `ws://<laptop>:8085`, finds no Edge, and you get no telemetry and the simulator
+  sliders / Plant Designer deploy fail.
+- Network: the laptop must reach the minipc on **4200** (UI) and **8085** (Edge
+  WebSocket). The Edge WebSocket must listen on `0.0.0.0` (not localhost-only) and
+  the minipc firewall must allow `192.168.178.22`. Same LAN is fine.
+- Felix console from the laptop: `http://192.168.178.45:8080/system/console`
+  (`admin`/`admin`); from the minipc, `http://localhost:8080/...`.
+- Keep exactly **one** `ng serve` instance — see **Restarting the simulation**.
 
 ---
 
@@ -111,6 +143,8 @@ node node_modules/@angular/cli/bin/ng.js serve -c openems-edge-dev --host 0.0.0.
 - The `openems-edge-dev` configuration points the UI at `ws://<hostname>:8085` —
   the Edge started in Section 2. No Backend is required.
 - Login with `admin` / `admin`.
+- When the Edge + UI run on the minipc and you browse from a laptop, open the UI
+  via the minipc IP (e.g. `http://192.168.178.45:4200`) — see **Distributed setup**.
 
 ---
 
@@ -286,6 +320,51 @@ Expected output: all five steps print `OK`.
 - [ ] Plant Designer: deploy creates components (visible in the Felix console),
       rollback removes them
 - [ ] `/tmp/wscheck.js` prints all steps OK
+- [ ] Single `ng serve` on `:4200` only (no duplicate instance)
+- [ ] (Distributed) UI opened via the minipc IP from the laptop
+- [ ] (Restart) Edge stopped → started → bootstrapped **once** → UI hard-reloaded; no duplicate components
+
+---
+
+## Restarting the simulation
+
+The simulator components (the 7 created by the bootstrap) are held **in memory** by
+the OSGi Configuration Admin — they do **not** survive an Edge restart. The
+`tools/bootstrap-edge-simulator.sh` script is **not idempotent**: it always creates
+components, so running it on a live Edge that already has them creates
+**duplicates** (e.g. two `meter0`/`ess0`), which breaks lookup by id. Always
+restart the Edge first, then bootstrap exactly once.
+
+To restart the whole simulation cleanly:
+
+1. **Stop the Edge** (this discards the in-memory component configs) — on the
+   minipc, e.g. `pkill -f 'openems-edge.jar'` (or Ctrl-C in its terminal).
+2. **Start the Edge** on the minipc and wait until it is up (Felix
+   `http://localhost:8080` and WebSocket `ws://localhost:8085` respond):
+   ```bash
+   java -jar build/openems-edge.jar > /tmp/edge.log 2>&1 &
+   ```
+3. **Bootstrap exactly once** (on the minipc, where `localhost:8080` is correct):
+   ```bash
+   tools/bootstrap-edge-simulator.sh
+   ```
+   All 7 lines must print `OK`, and there must be **one** component per factory
+   (no duplicates) — check
+   <http://localhost:8080/system/console/components>.
+4. **Hard-reload the UI** (Ctrl+F5) so it reconnects to the clean Edge. The
+   `ng serve` instance can stay running (it reconnects / hot-reloads); restart it
+   only if you changed UI code, and keep a single instance.
+
+Optional end-to-end check (proves the JSON-RPC flow, incl. `setChannelValue`):
+
+```bash
+/usr/local/bin/node /tmp/wscheck.js   # expect all five steps to print OK
+```
+
+If you ever see duplicate components (e.g. the smoke test reports
+`Found more than one OpenEMS Component with ID ...`), do **not** delete them one
+by one — restart the Edge (step 1) and re-bootstrap once (step 3) for a clean
+single set.
 
 ---
 
