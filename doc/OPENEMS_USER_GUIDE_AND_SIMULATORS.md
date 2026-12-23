@@ -202,7 +202,7 @@ Open your browser and navigate to:
     "properties": [
       { "name": "mode", "value": "MANUAL_ON" },
       { "name": "power", "value": -2500 },
-      { "name": "ess_id", "value": "ess0" }
+      { "name": "ess.id", "value": "ess0" }
     ]
   }
 }
@@ -220,7 +220,7 @@ Open your browser and navigate to:
     "properties": [
       { "name": "mode", "value": "MANUAL_ON" },
       { "name": "power", "value": 1000 },
-      { "name": "ess_id", "value": "ess0" }
+      { "name": "ess.id", "value": "ess0" }
     ]
   }
 }

@@ -233,7 +233,7 @@ export namespace SharedEssOneShot {
         }
         const timeOfUse = config
             .getEnabledComponentsByFactory("Controller.Ess.Time-Of-Use-Tariff")
-            .find((c) => (c.getPropertyFromComponent<string>("ess_id") ?? "ess0") === essId);
+            .find((c) => (c.getPropertyFromComponent<string>("ess.id") ?? "ess0") === essId);
         if (timeOfUse == null) {
             return notInstalled;
         }

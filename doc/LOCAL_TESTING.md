@@ -64,8 +64,8 @@ The script creates these components via the Felix Web Console REST API:
 | `Simulator.Datasource.CSV.Predefined`   | `datasource0`           | `source=H0_HOUSEHOLD_SUMMER_WEEKDAY_STANDARD_LOAD_PROFILE` |
 | `Simulator.GridMeter.Acting`            | `meter0`                | `datasource.id=datasource0`                                |
 | `Simulator.EssSymmetric.Reacting`       | `ess0`                  | `capacity=10000`, `maxApparentPower=10000`                 |
-| `Controller.Ess.FixActivePower`         | `ctrlFixActivePower0`   | `ess_id=ess0`, `mode=MANUAL_ON`, `power=-2500`             |
-| `Controller.Symmetric.FixReactivePower` | `ctrlFixReactivePower0` | `ess_id=ess0`, `mode=MANUAL_ON`, `power=1000`              |
+| `Controller.Ess.FixActivePower`         | `ctrlFixActivePower0`   | `ess.id=ess0`, `mode=MANUAL_ON`, `power=-2500`             |
+| `Controller.Symmetric.FixReactivePower` | `ctrlFixReactivePower0` | `ess.id=ess0`, `mode=MANUAL_ON`, `power=1000`              |
 
 > **The factory PID is `Simulator.Datasource.CSV.Predefined`, not `Simulator.Datasource.CSV`.**
 > The latter does not exist; a create with it silently fails.
@@ -237,7 +237,7 @@ ws.on("open", () => {
       properties: [
         { name: "mode", value: "MANUAL_ON" },
         { name: "power", value: -2500 },
-        { name: "ess_id", value: "ess0" },
+        { name: "ess.id", value: "ess0" },
       ],
     });
     console.log("updateComponentConfig OK");

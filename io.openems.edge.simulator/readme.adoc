@@ -109,11 +109,11 @@ To run a simulation:
                         "value":"ctrlBalancing0"
                      },
                      {
-                        "name":"ess_id",
+                        "name":"ess.id",
                         "value":"ess0"
                      },
                      {
-                        "name":"meter_id",
+                        "name":"meter.id",
                         "value":"meter0"
                      }
                   ]

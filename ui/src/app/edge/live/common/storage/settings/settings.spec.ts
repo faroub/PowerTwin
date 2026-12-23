@@ -16,7 +16,7 @@ describe("CommonStorageSettingsComponent battery extension hold time", () => {
     const essConfig = DummyConfig.Component.ESS_GENERIC_MANAGEDSYMMETRIC("ess0");
     essConfig.properties["enabled"] = true;
     const controller = DummyConfig.Component.CONTROLLER_ESS_PREPARE_BATTERY_EXTENSION(controllerId);
-    controller.properties["ess_id"] = "ess0";
+    controller.properties["ess.id"] = "ess0";
     controller.properties["enabled"] = true;
     const config = DummyConfig.from(essConfig, controller);
     let instance: CommonStorageSettingsComponent;
@@ -97,7 +97,7 @@ describe("CommonStorageSettingsComponent SoH determination", () => {
             factory: { id: "Controller.Ess.SoH.Cycle" as DummyComponent["factory"]["id"], natureIds: [] },
             properties: {
                 enabled,
-                ess_id: essId,
+                "ess.id": essId,
             },
             isEnabled: enabled,
         };
@@ -163,7 +163,7 @@ describe("CommonStorageSettingsComponent SoH determination", () => {
         emergencyReserve.properties["enabled"] = true;
         const prepareBatteryExtension =
             DummyConfig.Component.CONTROLLER_ESS_PREPARE_BATTERY_EXTENSION("ctrlPrepareBatteryExtension0");
-        prepareBatteryExtension.properties["ess_id"] = "ess0";
+        prepareBatteryExtension.properties["ess.id"] = "ess0";
         const sohCtrl = createSohController("ctrlEssSohCycle0", "ess0", true);
         const config = DummyConfig.from(
             createBetaMeta(),

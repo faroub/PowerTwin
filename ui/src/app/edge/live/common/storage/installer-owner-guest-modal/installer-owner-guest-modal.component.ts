@@ -86,7 +86,7 @@ export class InstallerOwnerGuestStorageModalComponent implements OnInit, OnDestr
             const components = [...prepareBatteryExtensionCtrl, ...emergencyReserveCtrl]
                 .filter((component) => component.isEnabled)
                 .reduce((result, component) => {
-                    const essId = component.properties["ess_id"];
+                    const essId = component.properties["ess.id"];
                     if (result[essId] == null) {
                         result[essId] = [];
                     }

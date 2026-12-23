@@ -208,14 +208,14 @@ export class ControllerEssTimeOfUseTariffHomeComponent extends AbstractFormlyCom
             return false;
         }
 
-        const essId = this.component.getPropertyFromComponent<string>("ess_id");
+        const essId = this.component.getPropertyFromComponent<string>("ess.id");
 
         return config.getComponentIdsByFactory("Controller.Ess.GridOptimizedCharge").some((controllerId) => {
             const controller = config.getComponentSafely(controllerId);
 
             return (
                 controller != null &&
-                controller.getPropertyFromComponent<string>("ess_id") === essId &&
+                controller.getPropertyFromComponent<string>("ess.id") === essId &&
                 controller.getPropertyFromComponent<string>("mode") !== Mode.OFF
             );
         });

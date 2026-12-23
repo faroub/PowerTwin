@@ -718,7 +718,7 @@ export namespace DummyConfig {
             factory: Factory.ESS_LIMITER_14A,
             properties: {
                 enabled: "true",
-                ["ess_id"]: "ess0",
+                ["ess.id"]: "ess0",
             },
             channels: {},
         });
@@ -729,7 +729,7 @@ export namespace DummyConfig {
             factory: Factory.ESS_RCR,
             properties: {
                 enabled: "true",
-                ["ess_id"]: "ess0",
+                ["ess.id"]: "ess0",
             },
             channels: {},
         });
@@ -745,7 +745,7 @@ export namespace DummyConfig {
             factoryId: Factory.ESS_CONTROLLER_SINGLE.id,
             properties: {
                 enabled: true,
-                ess_id: "ess0",
+                "ess.id": "ess0",
                 ...properties,
             },
             isEnabled: properties["enabled"] ?? true,
@@ -877,7 +877,7 @@ export namespace DummyConfig {
             isEnabled: true,
             properties: {
                 modbusUnitId: 5,
-                ess_id: essId,
+                "ess.id": essId,
                 isReserveSocEnabled: isReserveSocEnabled,
             },
             channels: {},
@@ -1666,14 +1666,14 @@ describe("getComponentFromOtherComponentsProperty", () => {
 
     it("returns the referenced component if the property points to an existing component", () => {
         const config = DummyConfig.from(ess, controller);
-        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess_id")).toBe(
+        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess.id")).toBe(
             config.components["ess0"],
         );
     });
 
     it("returns null if the other component does not exist", () => {
         const config = DummyConfig.from(ess);
-        expect(config.getComponentFromOtherComponentsProperty("unknown0", "ess_id")).toBeNull();
+        expect(config.getComponentFromOtherComponentsProperty("unknown0", "ess.id")).toBeNull();
     });
 
     it("returns null if the property does not exist on the other component", () => {
@@ -1683,7 +1683,7 @@ describe("getComponentFromOtherComponentsProperty", () => {
 
     it("returns null if the property references a non-existing component", () => {
         const config = DummyConfig.from(controller);
-        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess_id")).toBeNull();
+        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess.id")).toBeNull();
     });
 
     it("returns null if the property value is null", () => {
@@ -1691,11 +1691,11 @@ describe("getComponentFromOtherComponentsProperty", () => {
             id: "ctrlEmergencyCapacityReserve0",
             alias: "ctrlEmergencyCapacityReserve0",
             factory: DummyConfig.Factory.CONTROLLER_ESS_EMERGENCY_CAPACITY_RESERVE,
-            properties: { ess_id: null },
+            properties: { "ess.id": null },
             channels: {},
         };
         const config = DummyConfig.from(ess, controllerWithNullReference);
-        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess_id")).toBeNull();
+        expect(config.getComponentFromOtherComponentsProperty("ctrlEmergencyCapacityReserve0", "ess.id")).toBeNull();
     });
 });
 

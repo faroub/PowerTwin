@@ -15,7 +15,7 @@ describe("CommonStorageManualControlComponent", () => {
         true,
         false,
         "Ess.Controller.Single",
-        { enabled: true, ess_id: "ess0" },
+        { enabled: true, "ess.id": "ess0" },
     );
     const metaComponent = DummyConfig.Component.META();
     metaComponent.properties = { environmentStatus: "BETA_MANUAL" };

@@ -52,8 +52,8 @@ export class ModalComponent extends AbstractModal {
         const channels: ChannelAddress[] = [];
         if (this.edge!.roleIsAtLeast(Role.ADMIN)) {
             this.isAtLeastAdmin = true;
-            if ("ess_id" in component.properties) {
-                channels.push(new ChannelAddress(component.properties["ess_id"], "Capacity"));
+            if ("ess.id" in component.properties) {
+                channels.push(new ChannelAddress(component.properties["ess.id"], "Capacity"));
             }
         }
         this.hasMaximumGridFeedInLimitInMeta = hasMaximumGridFeedInLimitInMeta(this.edge!);
@@ -153,8 +153,8 @@ export class ModalComponent extends AbstractModal {
         this.delayChargeState = currentData.allComponents[component.id + "/DelayChargeState"];
 
         // Capacity (visible for admin only)
-        if (this.edge!.roleIsAtLeast(Role.ADMIN) && "ess_id" in component.properties) {
-            this.channelCapacity = currentData.allComponents[component.properties["ess_id"] + "/Capacity"];
+        if (this.edge!.roleIsAtLeast(Role.ADMIN) && "ess.id" in component.properties) {
+            this.channelCapacity = currentData.allComponents[component.properties["ess.id"] + "/Capacity"];
         }
 
         if (this.hasMaximumGridFeedInLimitInMeta) {

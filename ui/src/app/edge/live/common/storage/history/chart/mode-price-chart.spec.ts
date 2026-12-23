@@ -193,7 +193,7 @@ function config(environment = "BETA", enabled: boolean | string | null = true) {
     ];
     if (enabled != null) {
         components.push(
-            DummyConfig.Component.ESS_CONTROLLER_SINGLE("ctrlSingle0", "Single", { enabled, ess_id: "ess0" }),
+            DummyConfig.Component.ESS_CONTROLLER_SINGLE("ctrlSingle0", "Single", { enabled, "ess.id": "ess0" }),
         );
     }
     return DummyConfig.convertDummyEdgeConfigToRealEdgeConfig(DummyConfig.from(...components));

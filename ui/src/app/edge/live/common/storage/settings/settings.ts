@@ -207,7 +207,7 @@ export class CommonStorageSettingsComponent extends AbstractFormlyComponent<any>
                 .find(
                     (component) =>
                         (component.isEnabled === true || component.hasPropertyValue("enabled", true) === true) &&
-                        component.getPropertyFromComponent("ess_id") == essComponent.id,
+                        component.getPropertyFromComponent("ess.id") == essComponent.id,
                 ) ?? null
         );
     }
@@ -217,7 +217,7 @@ export class CommonStorageSettingsComponent extends AbstractFormlyComponent<any>
         factoryId: string,
         singleController: EdgeConfig.Component,
     ): EdgeConfig.Component | null {
-        const essId = singleController.getPropertyFromComponent<string>("ess_id") ?? "ess0";
+        const essId = singleController.getPropertyFromComponent<string>("ess.id") ?? "ess0";
         return SharedStorage.findControllerForEss(config, factoryId, essId, true);
     }
 

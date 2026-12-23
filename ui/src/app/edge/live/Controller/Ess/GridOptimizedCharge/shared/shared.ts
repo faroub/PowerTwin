@@ -299,7 +299,7 @@ export namespace SharedGridOptimizedCharge {
             },
         );
 
-        const essId = component.properties["ess_id"];
+        const essId = component.properties["ess.id"];
         if (essId != null) {
             lines.push({
                 type: "channel-line",
@@ -483,13 +483,13 @@ export namespace SharedGridOptimizedCharge {
             return false;
         }
 
-        const essId = component.getPropertyFromComponent("ess_id");
+        const essId = component.getPropertyFromComponent("ess.id");
 
         return config.getComponentIdsByFactory("Controller.Ess.Time-Of-Use-Tariff").some((controllerId) => {
             const controller = config.getComponentSafely(controllerId);
 
             return (
-                controller?.getPropertyFromComponent("ess_id") === essId &&
+                controller?.getPropertyFromComponent("ess.id") === essId &&
                 controller?.getPropertyFromComponent("mode") !== Mode.OFF
             );
         });

@@ -254,7 +254,7 @@ export class SimulatorComponent implements OnInit, OnDestroy {
         const properties = [
             { name: "mode", value: "MANUAL_ON" },
             { name: "power", value: val },
-            { name: "ess_id", value: "ess0" },
+            { name: "ess.id", value: "ess0" },
         ];
         const request = new UpdateComponentConfigRequest({
             componentId: "ctrlFixActivePower0",
@@ -273,7 +273,7 @@ export class SimulatorComponent implements OnInit, OnDestroy {
         const properties = [
             { name: "mode", value: "MANUAL_ON" },
             { name: "power", value: val },
-            { name: "ess_id", value: "ess0" },
+            { name: "ess.id", value: "ess0" },
         ];
         const request = new UpdateComponentConfigRequest({
             componentId: "ctrlFixReactivePower0",
