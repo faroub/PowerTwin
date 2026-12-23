@@ -59,7 +59,7 @@ Examples for controllers are:
 - `Controller.Rest.Api` provides a JSON/REST-Api for external access
 - `Controller.Debug.Log` logs regular system status messages to the standard output
 - `Controller.Ess.PeakShaving` charges or discharges an ESS in order to cut power peaks at the PCC
-- `Controller.Ess.Balancing` charges or discharges an ESS in order to optimize self-consumption from a local photovoltaics system.
+- `Controller.Symmetric.Balancing` charges or discharges an ESS in order to optimize self-consumption from a local photovoltaics system.
 
 Ideally controller implementations follow the KISS (Keep It Simple Stupid) principle, which means that they carry out only one specific, encapsulated task.
 This approach allows very flexible system architectures and avoids duplicated code. 

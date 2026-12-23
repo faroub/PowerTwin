@@ -117,7 +117,7 @@ To set up the simulated battery, grid meter, load profile, and setpoint controll
    - ID: `ctrlFixActivePower0` | Ess-ID: `ess0` | Mode: `MANUAL_ON` | Power: `-2500` W
 8. **Controller Fix Reactive Power Symmetric** (`Controller.Symmetric.FixReactivePower`):
    - ID: `ctrlFixReactivePower0` | Ess-ID: `ess0` | Mode: `MANUAL_ON` | Power: `1000` var
-9. **Controller Ess Balancing** (`Controller.Ess.Balancing`) — _Alternative to Fix Active Power_:
+9. **Controller Ess Balancing** (`Controller.Symmetric.Balancing`) — _Alternative to Fix Active Power_:
    - ID: `ctrlBalancing0` | Ess-ID: `ess0` | Grid-Meter-ID: `meter0` | Target Grid Setpoint: `0` W
 10. **Controller Api Backend** (`Controller.Api.Backend`):
 
@@ -202,7 +202,7 @@ Open your browser and navigate to:
     "properties": [
       { "name": "mode", "value": "MANUAL_ON" },
       { "name": "power", "value": -2500 },
-      { "name": "ess.id", "value": "ess0" }
+      { "name": "ess_id", "value": "ess0" }
     ]
   }
 }
@@ -220,7 +220,7 @@ Open your browser and navigate to:
     "properties": [
       { "name": "mode", "value": "MANUAL_ON" },
       { "name": "power", "value": 1000 },
-      { "name": "ess.id", "value": "ess0" }
+      { "name": "ess_id", "value": "ess0" }
     ]
   }
 }

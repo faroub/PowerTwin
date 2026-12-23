@@ -37,7 +37,7 @@ export class EdgeDeployService {
      * design.
      *
      * Component IDs are derived deterministically from the device IDs, so a repeated deployment updates the same
-     * components instead of creating duplicates. Device references in controller properties (e.g. ess.id) are resolved
+     * components instead of creating duplicates. Device references in controller properties (e.g. ess_id) are resolved
      * to the referenced device's component ID; references to devices without an Edge mapping are rejected with an
      * error.
      *
@@ -159,7 +159,7 @@ export class EdgeDeployService {
         const properties: { [name: string]: string | number | boolean } = {};
 
         for (const [name, value] of Object.entries(device.properties)) {
-            // Resolve references to other devices of the design (e.g. "ess.id")
+            // Resolve references to other devices of the design (e.g. "ess_id")
             if (REFERENCE_PROPERTIES.includes(name)) {
                 const reference = String(value);
                 const isDesignDevice = design.devices.some((d) => d.id === reference);

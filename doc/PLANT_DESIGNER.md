@@ -51,7 +51,7 @@ The Plant Designer follows a clean separation of concerns across three layers:
 2. **PlantDesignService** holds the reactive design state (`WritableSignal<PlantDesign>`) — every add/remove/update triggers a re-render via Angular signals.
 3. **EdgeDeployService.deployRequests(design)** converts the `PlantDesign` into one JSON-RPC request per device that maps to an Edge factory PID (e.g. `Simulator.EssSymmetric.Reacting` for a battery):
    - Component IDs are derived deterministically from the device IDs, so re-deploying a design **updates** the previously created components instead of creating duplicates.
-   - Cross-device references (e.g. `ess.id` on a controller pointing to a battery) are resolved to the referenced device's component ID; references to devices without an Edge mapping are rejected before anything is sent.
+   - Cross-device references (e.g. `ess_id` on a controller pointing to a battery) are resolved to the referenced device's component ID; references to devices without an Edge mapping are rejected before anything is sent.
 4. **plant-canvas.component.deployToEdge()** sends each request via `websocket.sendRequest()` and shows toast notifications for success/failure. On failure, the components that were already created are deleted again (rollback).
 
 ### Design State Reactivity
@@ -107,7 +107,7 @@ Devices without a factory PID are visual-only placeholders in the topology — t
 
 ### Cross-Device Property Resolution
 
-Controller properties that reference other devices (e.g. `ess.id`, `meter_id`, `ess_id`) are resolved during deployment:
+Controller properties that reference other devices (e.g. `ess_id`, `meter_id`) are resolved during deployment:
 
 - The source device's property value (a device ID like `battery-1`) is looked up in the generated `deviceComponentIds` map.
 - The resolved Edge component ID (e.g. `ess0`) replaces the device ID in the deployed properties.
@@ -269,7 +269,7 @@ service.getCurrentEdge() ─────────→ Edge or null
     "properties": [
       { "name": "mode", "value": "MANUAL_ON" },
       { "name": "power", "value": -2500 },
-      { "name": "ess.id", "value": "ess0" }
+      { "name": "ess_id", "value": "ess0" }
     ]
   }
 }
@@ -318,7 +318,7 @@ ui/src/app/edge/plant-designer/
 
 - `deployRequests(design)` — produces one request per mapped device (create for new devices, update for devices that already have a component ID)
 - Factory PID mapping — battery → `Simulator.EssSymmetric.Reacting`, POI → `Simulator.GridMeter.Acting`, etc.
-- Cross-device reference resolution — `ess.id` on controller L2 resolves to generated battery component ID; unresolved references throw
+- Cross-device reference resolution — `ess_id` on controller L2 resolves to generated battery component ID; unresolved references throw
 - `rollbackRequests(componentIds)` / `deleteRequest(componentId)` — produce `deleteComponentConfig` requests
 
 **PlantCanvasComponent:**
@@ -348,7 +348,7 @@ node node_modules/@angular/cli/bin/ng.js test --no-watch --no-progress --browser
 node node_modules/@angular/cli/bin/ng.js test --include='**/plant-designer/**/*.spec.ts' --no-watch --no-progress --browsers=ChromeHeadlessCI
 ```
 
-Result: all 115 plant-designer specs pass; the full UI suite (877 specs) also passes.
+Result: all 117 plant-designer specs pass; the full UI suite (877 specs) also passes.
 
 ### Running Lint
 
@@ -375,7 +375,7 @@ node node_modules/eslint/bin/eslint.js "src/app/edge/plant-designer/**/*.ts"
 | Translation keys     | `lint:i18n`                                                                                    | ✅ Pass                                                            |
 | TypeScript compile   | `node node_modules/typescript/lib/tsc.js --noEmit -p tsconfig.app.json` / `tsconfig.spec.json` | ✅ Pass                                                            |
 | AOT template compile | `ngc -p tsconfig.app.json` (and with `strictTemplates: true` on the plant-designer files)      | ✅ Pass                                                            |
-| Unit tests           | Karma + headless Chrome (see above)                                                            | ✅ Pass — 115 plant-designer specs, 877 specs in the full UI suite |
+| Unit tests           | Karma + headless Chrome (see above)                                                            | ✅ Pass — 117 plant-designer specs, 877 specs in the full UI suite |
 
 Notes:
 
