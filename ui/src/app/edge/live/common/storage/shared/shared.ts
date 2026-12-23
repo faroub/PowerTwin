@@ -483,7 +483,7 @@ export namespace SharedStorage {
             : config.getComponentsByFactory(factoryId);
         return (
             components.find(
-                (component) => (component.getPropertyFromComponent<string>("ess.id") ?? "ess0") === essId,
+                (component) => (component.getPropertyFromComponent<string>("ess_id") ?? "ess0") === essId,
             ) ?? null
         );
     }

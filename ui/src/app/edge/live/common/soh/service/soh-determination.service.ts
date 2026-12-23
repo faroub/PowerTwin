@@ -122,7 +122,7 @@ export class SohDeterminationService implements OnDestroy {
         const newStates = new Map<string, SohCycleState>();
 
         for (const controller of essSohCycleCtrl) {
-            const essId = controller.properties?.["ess.id"] || controller.id;
+            const essId = controller.properties?.["ess_id"] || controller.id;
             const stateMachine = currentData.allComponents[controller.id + "/StateMachine"];
 
             newStates.set(essId, {

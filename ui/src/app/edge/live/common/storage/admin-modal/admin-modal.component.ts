@@ -128,7 +128,7 @@ export class AdminStorageModalComponent implements OnInit, OnDestroy {
 
             this.batteryInverterIdsByEssId = {};
             for (const bi of this.batteryInverters) {
-                const essLink = bi.properties?.["ess.id"];
+                const essLink = bi.properties?.["ess_id"];
                 if (essLink) {
                     (this.batteryInverterIdsByEssId[essLink] ||= []).push(bi.id);
                 }
@@ -143,7 +143,7 @@ export class AdminStorageModalComponent implements OnInit, OnDestroy {
             const components = [...prepareBatteryExtensionCtrl, ...emergencyReserveCtrl, ...essSohCycleCtrl]
                 .filter((component) => component.isEnabled)
                 .reduce((result, component) => {
-                    const essId = component.properties["ess.id"];
+                    const essId = component.properties["ess_id"];
                     if (result[essId] == null) {
                         result[essId] = [];
                     }

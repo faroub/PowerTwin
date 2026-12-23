@@ -86,7 +86,7 @@ export class CommonStorageHomeComponent extends AbstractFormlyComponent {
             .reduce((result, component) => {
                 return {
                     ...result,
-                    [component.properties["ess.id"]]: component,
+                    [component.properties["ess_id"]]: component,
                 };
             }, {});
         const prepareBatteryExtensionCtrl: { [essId: string]: EdgeConfig.Component } = config
@@ -94,7 +94,7 @@ export class CommonStorageHomeComponent extends AbstractFormlyComponent {
             .reduce((result, component) => {
                 return {
                     ...result,
-                    [component.properties["ess.id"]]: component,
+                    [component.properties["ess_id"]]: component,
                 };
             }, {});
 

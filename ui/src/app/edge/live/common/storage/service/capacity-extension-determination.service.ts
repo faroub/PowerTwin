@@ -53,7 +53,7 @@ export class CapacityExtensionDeterminationService {
 
         this.trackedControllers.set(
             controllers.map((controller) => ({
-                essId: controller.properties?.["ess.id"] || controller.id,
+                essId: controller.properties?.["ess_id"] || controller.id,
                 controllerId: controller.id,
             })),
         );

@@ -676,7 +676,7 @@ export class EdgeConfig {
             case "Kostal.Piko.GridMeter":
             case "SolarEdge.Grid-Meter":
             case "Simulator.GridMeter.Acting":
-            case "Simulator.GridMeter.Reacting":
+            case "Simulator.GridMeter.Acting":
                 return true;
         }
         return false;

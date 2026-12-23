@@ -143,7 +143,7 @@ describe("SharedEssOneShot", () => {
             true,
             false,
             "Ess.Controller.Single",
-            { "ess.id": "ess0" },
+            { ess_id: "ess0" },
         );
         const edge = DummyConfig.dummyEdge({ role: Role.OWNER });
 
@@ -192,13 +192,13 @@ describe("SharedEssOneShot", () => {
             true,
             false,
             "Ess.Controller.Single",
-            { "ess.id": "ess0" },
+            { ess_id: "ess0" },
         );
         const edge = DummyConfig.dummyEdge({ role: Role.OWNER });
         const touComponent = DummyConfig.Component.CONTROLLER_ESS_TIME_OF_USE_TARIFF("ctrlApiTimeOfUseTariff0");
         touComponent.properties = {
             enabled: true,
-            "ess.id": "ess0",
+            ess_id: "ess0",
             mode: "AUTOMATIC",
             controlMode: "DELAY_DISCHARGE",
         };
@@ -268,7 +268,7 @@ describe("SharedEssOneShot", () => {
             true,
             false,
             "Ess.Controller.Single",
-            { "ess.id": "ess0" },
+            { ess_id: "ess0" },
         );
         const edge = DummyConfig.dummyEdge({ role: Role.OWNER });
         const view = SharedEssOneShot.getFormlyView(testContext.translate, component, edge, "ess0", "W", {
@@ -331,7 +331,7 @@ describe("SharedEssOneShot", () => {
             true,
             false,
             "Ess.Controller.Single",
-            { "ess.id": "ess0" },
+            { ess_id: "ess0" },
         );
         const edge = DummyConfig.dummyEdge({ role: Role.OWNER });
         const view = SharedEssOneShot.getFormlyView(testContext.translate, component, edge, "ess0", "W", {

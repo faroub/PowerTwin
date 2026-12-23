@@ -302,6 +302,6 @@ export class CommonStorageManualControlComponent extends AbstractFormlyComponent
     }
 
     private getEssId(component: EdgeConfig.Component): string {
-        return component.getPropertyFromComponent<string>("ess.id") ?? "ess0";
+        return component.getPropertyFromComponent<string>("ess_id") ?? "ess0";
     }
 }

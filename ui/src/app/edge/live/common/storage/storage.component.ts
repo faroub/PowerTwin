@@ -106,7 +106,7 @@ export class StorageComponent extends AbstractFlatWidget {
             .reduce((result, component) => {
                 return {
                     ...result,
-                    [component.properties["ess.id"]]: component,
+                    [component.properties["ess_id"]]: component,
                 };
             }, {});
 
@@ -129,7 +129,7 @@ export class StorageComponent extends AbstractFlatWidget {
             .reduce((result, component) => {
                 return {
                     ...result,
-                    [component.properties["ess.id"]]: component,
+                    [component.properties["ess_id"]]: component,
                 };
             }, {});
         for (const component of Object.values(this.emergencyReserveComponents)) {

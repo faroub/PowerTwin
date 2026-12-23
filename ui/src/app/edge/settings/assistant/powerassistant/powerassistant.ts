@@ -279,7 +279,7 @@ export class PowerAssistantComponent extends AbstractFlatWidget {
 
     private mapController(controller: EdgeConfig.Component): { essId: string; channels: Channel[] } | null {
         const ctrlId = controller.id;
-        const essId = controller.properties["ess.id"];
+        const essId = controller.properties["ess_id"];
 
         const channels: Channel[] | null = [
             { title: "Enabled", address: ctrlId + "/_PropertyEnabled", converter: Converter.enabled() },
