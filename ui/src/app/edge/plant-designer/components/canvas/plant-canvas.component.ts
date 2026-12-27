@@ -389,6 +389,10 @@ export class PlantCanvasComponent {
             await this.service.toast(this.translate.instant("PLANT_DESIGN.NO_EDGE_SELECTED"), "danger");
             return;
         }
+        if (!edge.isOnline) {
+            await this.service.toast(this.translate.instant("PLANT_DESIGN.EDGE_OFFLINE"), "danger");
+            return;
+        }
 
         let deployResult: DeployResult;
         try {

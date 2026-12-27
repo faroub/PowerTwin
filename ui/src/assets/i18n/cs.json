@@ -1023,7 +1023,8 @@
         "SELECT_NONE": "Select None",
         "TITLE": "Plant Designer",
         "TYPE": "Type",
-        "VENDOR": "Vendor"
+        "VENDOR": "Vendor",
+        "EDGE_OFFLINE": "Edge je offline. Prosím, nejprve se znovu připojte."
     },
     "REGISTER": {
         "BUTTON": "Vytvořit",

@@ -1,6 +1,6 @@
 import { Injectable, signal, Signal } from "@angular/core";
 import { JsonUtils } from "src/app/shared/utils/json/json-utils";
-import { PlantDesign, PlantDevice, DeployStatus, DeviceType, createEmptyPlantDesign, createDevice, createConnection, } from "../models/plant-design";
+import { PlantDesign, PlantDevice, DeployStatus, DeviceType, createEmptyPlantDesign, createDevice, createConnection, DEVICE_TYPE_REGISTRY, } from "../models/plant-design";
 
 /**
  * Service for saving, loading, and managing plant designs. Designs are persisted as JSON files via the browser's file
@@ -178,6 +178,44 @@ export class PlantDesignService {
 
     private isValidPlantDesign(obj: unknown): obj is PlantDesign {
         const d = obj as PlantDesign;
-        return d != null && typeof d.name === "string" && Array.isArray(d.devices) && Array.isArray(d.connections);
+        if (d == null || typeof d.name !== "string" || d.name === "") {
+            return false;
+        }
+        if (!Array.isArray(d.devices) || !Array.isArray(d.connections)) {
+            return false;
+        }
+
+        const deviceIds = new Set<string>();
+        const validTypes = new Set(DEVICE_TYPE_REGISTRY.map((info) => info.type));
+        for (const device of d.devices) {
+            if (
+                typeof device.id !== "string" ||
+                device.id === "" ||
+                deviceIds.has(device.id) ||
+                typeof device.type !== "string" ||
+                !validTypes.has(device.type) ||
+                typeof device.properties !== "object" ||
+                device.properties == null ||
+                Array.isArray(device.properties)
+            ) {
+                return false;
+            }
+            deviceIds.add(device.id);
+        }
+
+        for (const connection of d.connections) {
+            if (
+                typeof connection.id !== "string" ||
+                connection.id === "" ||
+                typeof connection.sourceDeviceId !== "string" ||
+                typeof connection.targetDeviceId !== "string" ||
+                !deviceIds.has(connection.sourceDeviceId) ||
+                !deviceIds.has(connection.targetDeviceId)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

@@ -1024,7 +1024,8 @@
         "SELECT_NONE": "Select None",
         "TITLE": "Plant Designer",
         "TYPE": "Type",
-        "VENDOR": "Vendor"
+        "VENDOR": "Vendor",
+        "EDGE_OFFLINE": "Edge appears offline. Please reconnect first."
     },
     "REGISTER": {
         "BUTTON": "Create",

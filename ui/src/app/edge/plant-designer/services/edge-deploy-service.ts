@@ -60,14 +60,16 @@ export class EdgeDeployService {
                 continue;
             }
             const properties = this.buildComponentProperties(device, design, deviceComponentIds);
+            // Never send an "id" property — the component id is carried by the request itself.
+            const filteredProperties = Object.fromEntries(
+                Object.entries(properties).filter(([name]) => name !== "id"),
+            );
 
             if (device.componentId != null) {
                 entries.push({
                     request: new UpdateComponentConfigRequest({
                         componentId,
-                        properties: Object.entries(properties)
-                            .filter(([name]) => name !== "id")
-                            .map(([name, value]) => ({ name, value })),
+                        properties: Object.entries(filteredProperties).map(([name, value]) => ({ name, value })),
                     }),
                     componentId,
                 });
@@ -77,7 +79,7 @@ export class EdgeDeployService {
                         factoryPid,
                         properties: [
                             { name: "id", value: componentId },
-                            ...Object.entries(properties).map(([name, value]) => ({ name, value })),
+                            ...Object.entries(filteredProperties).map(([name, value]) => ({ name, value })),
                         ],
                     }),
                     componentId,

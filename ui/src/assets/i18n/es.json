@@ -1023,7 +1023,8 @@
         "SELECT_NONE": "Select None",
         "TITLE": "Plant Designer",
         "TYPE": "Type",
-        "VENDOR": "Vendor"
+        "VENDOR": "Vendor",
+        "EDGE_OFFLINE": "El Edge parece estar fuera de línea. Conéctese primero."
     },
     "REGISTER": {
         "BUTTON": "Crear",
