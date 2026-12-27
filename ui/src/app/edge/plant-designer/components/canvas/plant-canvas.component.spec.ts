@@ -447,6 +447,55 @@ describe("PlantCanvasComponent", () => {
             );
         });
 
+        it("should show a connection error toast when the design has an invalid energy-flow connection", async () => {
+            mockDeployService.deployRequests.and.throwError(
+                new Error('Connection "battery-1" → "poi-1" is not a valid energy-flow connection'),
+            );
+            await component.deployToEdge();
+            expect(mockWebsocket.sendRequest).not.toHaveBeenCalled();
+            expect(mockService.toast).toHaveBeenCalledWith(
+                "The plant design cannot be deployed: a connection is not a valid energy-flow connection.",
+                "danger",
+            );
+        });
+
+        it("should show an offline toast when the Edge is offline", async () => {
+            currentEdgeSignal.set(DummyConfig.dummyEdge({ role: Role.ADMIN, isOnline: false }));
+            await component.deployToEdge();
+            expect(mockWebsocket.sendRequest).not.toHaveBeenCalled();
+            expect(mockService.toast).toHaveBeenCalledWith("Edge appears offline. Please reconnect first.", "danger");
+        });
+
+        it("should clear stale component ids when an Edge component no longer exists (Edge restarted)", async () => {
+            designSignal.set({
+                ...createTestDesign(),
+                devices: [{ ...createTestDesign().devices[0], componentId: "ess0" }],
+            });
+            let sendRequestCalls = 0;
+            mockWebsocket.sendRequest.and.callFake(<T extends JsonrpcResponseSuccess>(
+                request: JsonrpcRequest,
+            ): Promise<T> => {
+                sendRequestCalls++;
+                if (sendRequestCalls === 1) {
+                    // First call is edge.getChannels (stale component check) — component no longer exists
+                    return Promise.reject<T>(new Error("network error"));
+                }
+                return Promise.resolve(SUCCESS_RESPONSE as unknown as T);
+            });
+            mockDeployService.deployRequests.and.returnValue({
+                entries: [],
+                deviceComponentIds: new Map<string, string>(),
+            });
+
+            await component.deployToEdge();
+
+            expect(mockDesignService.setComponentId).toHaveBeenCalledWith("battery-1", null);
+            expect(mockDesignService.setDeployStatus).toHaveBeenCalledWith("battery-1", "idle");
+            // No deploy entries → no component-config RPCs sent, only the stale-component check
+            expect(mockWebsocket.sendRequest).toHaveBeenCalledTimes(1);
+            expect(component.isDeploying()).toBeFalse();
+        });
+
         it("should send deploy requests, store component ids and show a success toast", async () => {
             const batteryEntry = entryFor("ess0");
             mockDeployService.deployRequests.and.returnValue({

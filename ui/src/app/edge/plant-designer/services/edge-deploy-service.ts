@@ -8,6 +8,27 @@ import { PlantDesign, PlantDevice, DeviceType, getDeviceTypeInfo } from "../mode
 /** Device properties whose value references another device of the design (JSON-RPC property names). */
 const REFERENCE_PROPERTIES = ["ess.id", "meter.id"];
 
+/** Device types that are logical / monitoring components and may connect to any other device. */
+const LOGICAL_DEVICE_TYPES = [
+    DeviceType.CONTROLLER_L1,
+    DeviceType.CONTROLLER_L2,
+    DeviceType.METER,
+    DeviceType.RTU,
+];
+
+/** Allowed undirected connections between physical energy devices (source/target order does not matter). */
+const ALLOWED_PHYSICAL_CONNECTIONS = [
+    "ac-combiner-battery",
+    "ac-combiner-inverter",
+    "ac-combiner-poi",
+    "ac-combiner-transformer",
+    "battery-inverter",
+    "battery-poi",
+    "inverter-poi",
+    "inverter-transformer",
+    "poi-transformer",
+];
+
 /** One request to send to the Edge plus the Edge component ID it refers to. */
 export interface DeployEntry {
     readonly request: JsonrpcRequest;
@@ -46,6 +67,8 @@ export class EdgeDeployService {
      * @throws Error if a controller property references a device that has no Edge component
      */
     public deployRequests(design: PlantDesign): DeployResult {
+        // Reject connections that do not follow the energy-flow topology before touching the Edge
+        this.validateConnections(design);
         const deviceComponentIds = this.buildComponentIdMap(design);
         const entries: DeployEntry[] = [];
 
@@ -88,6 +111,38 @@ export class EdgeDeployService {
         }
 
         return { entries, deviceComponentIds };
+    }
+
+    /**
+     * Validates that every connection follows the energy-flow topology. Logical / monitoring devices
+     * (controller, meter, RTU) may connect to anything; physical energy devices must use an allowed
+     * physical pair. Throws on the first invalid connection so the deploy is rejected before any
+     * Edge RPC is sent.
+     *
+     * @param design The plant design to validate
+     * @throws Error if a connection is not a valid energy-flow connection
+     */
+    public validateConnections(design: PlantDesign): void {
+        for (const connection of design.connections) {
+            const source = design.devices.find((d) => d.id === connection.sourceDeviceId);
+            const target = design.devices.find((d) => d.id === connection.targetDeviceId);
+            if (source == null || target == null) {
+                continue;
+            }
+            // Logical / monitoring devices may connect to any device
+            if (
+                LOGICAL_DEVICE_TYPES.includes(source.type) ||
+                LOGICAL_DEVICE_TYPES.includes(target.type)
+            ) {
+                continue;
+            }
+            const key = this.connectionKey(source.type, target.type);
+            if (!ALLOWED_PHYSICAL_CONNECTIONS.includes(key)) {
+                throw new Error(
+                    `Connection "${connection.sourceDeviceId}" (${source.type}) → "${connection.targetDeviceId}" (${target.type}) is not a valid energy-flow connection`,
+                );
+            }
+        }
     }
 
     /**
@@ -180,5 +235,9 @@ export class EdgeDeployService {
         }
 
         return properties;
+    }
+
+    private connectionKey(a: DeviceType, b: DeviceType): string {
+        return [a, b].sort().join("-");
     }
 }

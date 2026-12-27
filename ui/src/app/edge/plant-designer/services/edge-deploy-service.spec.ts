@@ -2,7 +2,7 @@ import { JsonrpcRequest } from "src/app/shared/jsonrpc/base";
 import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
 import { DeleteComponentConfigRequest } from "src/app/shared/jsonrpc/request/deleteComponentConfigRequest";
 import { UpdateComponentConfigRequest } from "src/app/shared/jsonrpc/request/updateComponentConfigRequest";
-import { PlantDesign, PlantDevice, DeviceType, createEmptyPlantDesign, createDevice } from "../models/plant-design";
+import { PlantDesign, PlantDevice, DeviceType, createEmptyPlantDesign, createDevice, createConnection } from "../models/plant-design";
 import { EdgeDeployService } from "./edge-deploy-service";
 
 const designWith = (...devices: PlantDevice[]): PlantDesign => ({
@@ -181,6 +181,76 @@ describe("EdgeDeployService", () => {
             const result = service.deployRequests(design);
             expect(result.deviceComponentIds.get("bat-1")).toEqual("ess0");
             expect(result.deviceComponentIds.get("poi-1")).toEqual("meter0");
+        });
+    });
+
+    describe("#validateConnections", () => {
+        const battery = createDevice("bat-1", DeviceType.BATTERY, 0, 0);
+        const inverter = createDevice("inv-1", DeviceType.INVERTER, 100, 100);
+        const transformer = createDevice("tra-1", DeviceType.TRANSFORMER, 200, 200);
+        const poi = createDevice("poi-1", DeviceType.POI, 300, 300);
+        const acCombiner = createDevice("ac-1", DeviceType.AC_COMBINER, 400, 400);
+        const controller = createDevice("ctrl-1", DeviceType.CONTROLLER_L1, 500, 500);
+        const meter = createDevice("met-1", DeviceType.METER, 600, 600);
+
+        it("should allow valid physical energy connections", () => {
+            const design = {
+                ...createEmptyPlantDesign("Test"),
+                devices: [battery, inverter, transformer, poi, acCombiner],
+                connections: [
+                    createConnection("c1", "bat-1", "inv-1", ""),
+                    createConnection("c2", "inv-1", "poi-1", ""),
+                    createConnection("c3", "poi-1", "tra-1", ""),
+                    createConnection("c4", "bat-1", "ac-1", ""),
+                    createConnection("c5", "ac-1", "poi-1", ""),
+                ],
+            };
+            expect(() => service.validateConnections(design)).not.toThrow();
+        });
+
+        it("should allow logical/monitoring devices to connect to anything", () => {
+            const design = {
+                ...createEmptyPlantDesign("Test"),
+                devices: [battery, controller, meter],
+                connections: [
+                    createConnection("c1", "ctrl-1", "bat-1", ""),
+                    createConnection("c2", "met-1", "bat-1", ""),
+                    createConnection("c3", "ctrl-1", "met-1", ""),
+                ],
+            };
+            expect(() => service.validateConnections(design)).not.toThrow();
+        });
+
+        it("should reject invalid physical energy connections", () => {
+            const design = {
+                ...createEmptyPlantDesign("Test"),
+                devices: [battery, transformer],
+                connections: [createConnection("c1", "bat-1", "tra-1", "")],
+            };
+            let error: Error | null = null;
+            try {
+                service.validateConnections(design);
+            } catch (e) {
+                error = e as Error;
+            }
+            expect(error).not.toBeNull();
+            expect(error!.message).toMatch(/not a valid energy-flow connection/);
+        });
+
+        it("should be direction-agnostic", () => {
+            const design = {
+                ...createEmptyPlantDesign("Test"),
+                devices: [battery, transformer],
+                connections: [createConnection("c1", "tra-1", "bat-1", "")],
+            };
+            let error: Error | null = null;
+            try {
+                service.validateConnections(design);
+            } catch (e) {
+                error = e as Error;
+            }
+            expect(error).not.toBeNull();
+            expect(error!.message).toMatch(/not a valid energy-flow connection/);
         });
     });
 

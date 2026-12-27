@@ -3,6 +3,7 @@ import { FormsModule } from "@angular/forms";
 import { AlertController } from "@ionic/angular";
 import { TranslateService } from "@ngx-translate/core";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
+import { Edge } from "src/app/shared/components/edge/edge";
 import { CreateComponentConfigRequest } from "src/app/shared/jsonrpc/request/createComponentConfigRequest";
 import { Service } from "src/app/shared/service/service";
 import { Websocket } from "src/app/shared/service/websocket";
@@ -393,13 +394,23 @@ export class PlantCanvasComponent {
             await this.service.toast(this.translate.instant("PLANT_DESIGN.EDGE_OFFLINE"), "danger");
             return;
         }
+        // Capability gate: an offline Edge cannot accept component-config RPCs. Version gating via
+        // edge.isVersionAtLeast(...) should be enabled here once the minimum Edge version supporting
+        // createComponentConfig/updateComponentConfig is confirmed with the backend team (see AGENTS.md).
+
+        // Sync deployed component state: if the Edge restarted, previously deployed component IDs may no
+        // longer exist. Clear stale mappings so those devices are re-created instead of failing to update.
+        await this.syncDeployedComponentsWithEdge(edge);
 
         let deployResult: DeployResult;
         try {
             deployResult = this.deployService.deployRequests(this.design());
         } catch (error) {
             console.error("Invalid plant design:", error);
-            await this.service.toast(this.translate.instant("PLANT_DESIGN.DEPLOY_INVALID_REFERENCE"), "danger");
+            const key = String(error?.message ?? "").includes("connection")
+                ? this.translate.instant("PLANT_DESIGN.DEPLOY_INVALID_CONNECTION")
+                : this.translate.instant("PLANT_DESIGN.DEPLOY_INVALID_REFERENCE");
+            await this.service.toast(key, "danger");
             return;
         }
 
@@ -541,6 +552,31 @@ export class PlantCanvasComponent {
         await alert.present();
         const result = await alert.onDidDismiss();
         return result.role === "destructive";
+    }
+
+    /**
+     * Syncs the locally stored component IDs with the Edge. If the Edge was restarted, previously deployed
+     * components no longer exist; clearing their mapping lets those devices be re-created on the next deploy
+     * instead of failing to update a non-existent component.
+     */
+    private async syncDeployedComponentsWithEdge(edge: Edge): Promise<void> {
+        const staleDeviceIds: string[] = [];
+        for (const device of this.design().devices) {
+            if (device.componentId == null) {
+                continue;
+            }
+            try {
+                await edge.getChannels(this.websocket, device.componentId);
+                // Component still exists on the Edge
+            } catch {
+                // Component no longer exists on the Edge (e.g. Edge restarted) — clear mapping so it is re-created
+                staleDeviceIds.push(device.id);
+            }
+        }
+        for (const deviceId of staleDeviceIds) {
+            this.designService.setComponentId(deviceId, null);
+            this.designService.setDeployStatus(deviceId, "idle");
+        }
     }
 
     /**
