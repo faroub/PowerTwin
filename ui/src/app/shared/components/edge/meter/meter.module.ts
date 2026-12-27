@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { BaseChartDirective } from "ng2-charts";
 import { NgxSpinnerModule } from "ngx-spinner";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
@@ -21,26 +21,13 @@ import { EssChargerComponent } from "./esscharger/modal.component";
         HistoryDataErrorModule,
         ModalComponentsModule,
     ],
-    declarations: [
-        ElectricityMeterComponent,
-        EssChargerComponent,
-    ],
-    exports: [
-        ElectricityMeterComponent,
-        EssChargerComponent,
-    ],
+    declarations: [ElectricityMeterComponent, EssChargerComponent],
+    exports: [ElectricityMeterComponent, EssChargerComponent],
 })
-export class MeterComponentsModule { }
+export class MeterComponentsModule {}
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        MeterComponentsModule,
-        PipeModule,
-        ModalModule,
-    ],
-    exports: [
-        MeterComponentsModule,
-    ],
+    imports: [CommonModule, MeterComponentsModule, PipeModule, ModalModule],
+    exports: [MeterComponentsModule],
 })
-export class MeterModule { }
+export class MeterModule {}

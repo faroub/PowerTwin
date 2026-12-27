@@ -1,7 +1,5 @@
 import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
-import { BrowserAnimationsModule } from "@angular/platform-browser/animations";
 import { NgxSpinnerModule } from "ngx-spinner";
 import { SharedModule } from "src/app/shared/shared.module";
 import { EnergymonitorChartComponent } from "./chart/chart.component";
@@ -26,7 +24,7 @@ import { EnergymonitorComponent } from "./energymonitor.component";
 export class EnergymonitorComponentModule {}
 
 @NgModule({
-    imports: [BrowserAnimationsModule, BrowserModule, SharedModule],
+    imports: [CommonModule, SharedModule],
     exports: [EnergymonitorComponentModule],
 })
 export class EnergymonitorModule {}

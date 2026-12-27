@@ -1,7 +1,6 @@
 import { CommonModule } from "@angular/common";
 import { CUSTOM_ELEMENTS_SCHEMA, NgModule } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { BrowserModule } from "@angular/platform-browser";
 import { RouterModule } from "@angular/router";
 import { IonicModule } from "@ionic/angular";
 import { TranslatePipe } from "@ngx-translate/core";
@@ -17,7 +16,7 @@ import { FooterNavigationComponent } from "./footerNavigation";
 export class FooterNavigationComponentsModule {}
 
 @NgModule({
-    imports: [BrowserModule, FooterNavigationComponentsModule],
+    imports: [CommonModule, FooterNavigationComponentsModule],
     exports: [FooterNavigationComponentsModule],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
 })

@@ -1,7 +1,6 @@
 import { CommonModule } from "@angular/common";
 import { CUSTOM_ELEMENTS_SCHEMA, NgModule } from "@angular/core";
 import { ReactiveFormsModule } from "@angular/forms";
-import { BrowserModule } from "@angular/platform-browser";
 import { RouterModule } from "@angular/router";
 import { IonicModule } from "@ionic/angular";
 import { TranslatePipe } from "@ngx-translate/core";
@@ -89,7 +88,7 @@ export class ComponentsBaseModule {}
 @NgModule({
     imports: [
         ComponentsBaseModule,
-        BrowserModule,
+        CommonModule,
         CommonUiModule,
         PipeModule,
         HistoryDataErrorModule,

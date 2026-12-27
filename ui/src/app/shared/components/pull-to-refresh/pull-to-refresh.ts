@@ -1,6 +1,6 @@
+import { CommonModule } from "@angular/common";
 import { Component, effect, ElementRef, inject, Input, Renderer2, ChangeDetectionStrategy } from "@angular/core";
 import { ReactiveFormsModule } from "@angular/forms";
-import { BrowserModule } from "@angular/platform-browser";
 import { RefresherCustomEvent } from "@ionic/angular";
 import { DeviceDetectorService } from "ngx-device-detector";
 import { NgxSpinnerModule } from "ngx-spinner";
@@ -14,7 +14,7 @@ import { CommonUiModule } from "src/app/shared/common-ui.module";
     templateUrl: "./pull-to-refresh.html",
     styleUrl: "./pull-to-refresh.scss",
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [CommonUiModule, BrowserModule, NgxSpinnerModule, ReactiveFormsModule],
+    imports: [CommonUiModule, CommonModule, NgxSpinnerModule, ReactiveFormsModule],
 })
 export class PullToRefreshComponent {
     @Input({ required: true }) public show: boolean = false;

@@ -1,6 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
-import { BrowserAnimationsModule } from "@angular/platform-browser/animations";
 import { EdgeOfflineModule } from "src/app/shared/components/edge/offline/offline.module";
 import { HelpButtonComponent } from "src/app/shared/components/modal/help-button/help-button";
 import { ModalModule } from "src/app/shared/components/modal/modal.module";
@@ -56,8 +55,7 @@ import { SystemOutageInfoComponent } from "./system-outage-info/oe-system-outage
 
 @NgModule({
     imports: [
-        BrowserAnimationsModule,
-        BrowserModule,
+        CommonModule,
         CommonAutarchy,
         CommonConsumption,
         CommonGrid,

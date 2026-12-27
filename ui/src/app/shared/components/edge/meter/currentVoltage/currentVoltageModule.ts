@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { IonicModule } from "@ionic/angular";
 import { TranslatePipe } from "@ngx-translate/core";
 import { BaseChartDirective } from "ng2-charts";
@@ -17,7 +17,7 @@ import { CurrentAndVoltageOverviewComponent } from "./overview/currentVoltage.ov
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         IonicModule,
         FooterNavigationModule,
         TranslatePipe,

@@ -1,6 +1,5 @@
 import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { RouterModule } from "@angular/router";
 import { IonicModule } from "@ionic/angular";
 import { TranslatePipe } from "@ngx-translate/core";
@@ -35,7 +34,7 @@ export class ChartComponentsModule {}
 
 /** @deprecated Should avoid creating modules with browsermodule imported */
 @NgModule({
-    imports: [BrowserModule, ChartComponentsModule, PipeModule, PickdateModule],
+    imports: [CommonModule, ChartComponentsModule, PipeModule, PickdateModule],
     exports: [ChartComponentsModule, PickdateModule, PipeModule],
 })
 export class ChartModule {}
