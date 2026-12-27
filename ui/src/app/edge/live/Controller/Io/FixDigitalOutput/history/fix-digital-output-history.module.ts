@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { FooterNavigationModule } from "src/app/shared/components/footer/subnavigation/footerNavigation.module";
 import { SharedModule } from "src/app/shared/shared.module";
 import { TotalChartComponent } from "./chart/chart";
@@ -12,7 +12,7 @@ import { ControllerIoDigitalOutputOverviewComponent } from "./overview/overview"
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         FooterNavigationModule,
         ChartComponent,
@@ -21,10 +21,7 @@ import { ControllerIoDigitalOutputOverviewComponent } from "./overview/overview"
         ControllerIoFixDigitalOutputDetailsOverviewComponent,
         FixDigitalInputHistoryComponent,
     ],
-    declarations: [
-        FlatComponent,
-        ControllerIoDigitalOutputOverviewComponent,
-    ],
+    declarations: [FlatComponent, ControllerIoDigitalOutputOverviewComponent],
     exports: [
         FlatComponent,
         ControllerIoDigitalOutputOverviewComponent,
@@ -35,4 +32,4 @@ import { ControllerIoDigitalOutputOverviewComponent } from "./overview/overview"
         FixDigitalDetailsComponent,
     ],
 })
-export class FixDigitalOutputHistory { }
+export class FixDigitalOutputHistory {}

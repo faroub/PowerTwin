@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ModalModule } from "src/app/shared/components/modal/modal.module";
 import { SharedModule } from "src/app/shared/shared.module";
 import { ChartComponent } from "./chart/chart.component";
@@ -8,11 +8,7 @@ import { CommonSelfConsumptionHistoryComponent } from "./new-navigation/new-navi
 import { CommonSelfconsumptionOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-        ModalModule,
-    ],
+    imports: [CommonModule, SharedModule, ModalModule],
     declarations: [
         FlatComponent,
         ChartComponent,
@@ -26,4 +22,4 @@ import { CommonSelfconsumptionOverviewComponent } from "./overview/overview";
         CommonSelfConsumptionHistoryComponent,
     ],
 })
-export class CommonSelfConsumptionHistory { }
+export class CommonSelfConsumptionHistory {}

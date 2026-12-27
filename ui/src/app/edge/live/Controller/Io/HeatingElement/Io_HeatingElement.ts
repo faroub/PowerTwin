@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { RangeSliderComponent } from "src/app/shared/components/range-slider/range-slider";
 import { SharedModule } from "src/app/shared/shared.module";
 import { FlatComponent } from "./flat/flat";
@@ -9,7 +9,7 @@ import { ControllerIoHeatingElementHomeComponent } from "./new-navigation/new-na
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         ControllerHeatingElementHistory,
         ControllerIoHeatingElementHomeComponent,

@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ChartBaseModule } from "src/app/shared/chart-base.module";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
 import { StatsComponent } from "src/app/shared/components/stats/stats";
@@ -18,7 +18,7 @@ import { CommonConsumptionDetailsOverviewComponent } from "./phase-accurate/over
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         ChartBaseModule,
         CommonUiModule,
         SharedModule,

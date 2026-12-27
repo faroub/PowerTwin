@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { FlatComponent } from "./flat/flat";
 import { ControllerEnerixControlControlHistory } from "./history/enerixControl.module";
@@ -9,7 +9,7 @@ import { ControllerEnerixControlSettingsComponent } from "./settings/settings";
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         ControllerEnerixControlControlHistory,
         ControllerEnerixControlHomeComponent,

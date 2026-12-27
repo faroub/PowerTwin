@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { ChartComponent } from "./chart/chart";
 import { FlatComponent } from "./flat/flat";
@@ -7,10 +7,7 @@ import { CommonAutarchyHistoryComponent } from "./new-navigation/new-navigation"
 import { CommonAutarchyOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-    ],
+    imports: [CommonModule, SharedModule],
     declarations: [
         FlatComponent,
         ChartComponent,
@@ -18,11 +15,6 @@ import { CommonAutarchyOverviewComponent } from "./overview/overview";
         CommonAutarchyHistoryComponent,
         ChartComponent,
     ],
-    exports: [
-        FlatComponent,
-        ChartComponent,
-        CommonAutarchyOverviewComponent,
-        CommonAutarchyHistoryComponent,
-    ],
+    exports: [FlatComponent, ChartComponent, CommonAutarchyOverviewComponent, CommonAutarchyHistoryComponent],
 })
-export class CommonAutarchyHistory { }
+export class CommonAutarchyHistory {}

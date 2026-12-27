@@ -1,6 +1,5 @@
 import { CommonModule } from "@angular/common";
 import { NgModule, inject, provideEnvironmentInitializer } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { IonicModule } from "@ionic/angular";
 import { TranslatePipe, TranslateService } from "@ngx-translate/core";
 import { SharedModule } from "src/app/shared/shared.module";
@@ -33,7 +32,7 @@ function initializeHeatTranslations(translate: TranslateService): void {
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         CommonModule,
         IonicModule,

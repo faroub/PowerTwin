@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { SingleChartComponent } from "../../../Channelthreshold/history/chart/singlechart.component";
 import { FlatComponent } from "./flat/flat";
@@ -8,16 +8,13 @@ import { ControllerIoChannelSingleThresholdOverviewComponent } from "./overview/
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         SingleChartComponent,
         ControllerIoChannelSingleThresholdHistoryComponent,
         FlatComponent,
         ControllerIoChannelSingleThresholdOverviewComponent,
     ],
-    exports: [
-        FlatComponent,
-        ControllerIoChannelSingleThresholdOverviewComponent,
-    ],
+    exports: [FlatComponent, ControllerIoChannelSingleThresholdOverviewComponent],
 })
 export class ControllerIoSingleThreshold {}

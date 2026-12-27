@@ -2,7 +2,6 @@
 import { CommonModule } from "@angular/common";
 import { Injector, NgModule } from "@angular/core";
 import { FormControl, FormsModule, ReactiveFormsModule, ValidationErrors } from "@angular/forms";
-import { BrowserAnimationsModule } from "@angular/platform-browser/animations";
 import { RouterModule } from "@angular/router";
 import { IonicModule } from "@ionic/angular";
 import { FORMLY_CONFIG, FormlyFieldConfig, FormlyModule } from "@ngx-formly/core";
@@ -234,7 +233,6 @@ export function PersonNameProhibitedCharactersValidator(control: FormControl): V
         SystemStatusComponent,
         PickdateComponentModule,
         BaseChartDirective,
-        BrowserAnimationsModule,
         CommonModule,
         ComponentsModule,
         DirectiveModule,
@@ -390,7 +388,6 @@ export function PersonNameProhibitedCharactersValidator(control: FormControl): V
     exports: [
         SystemStatusComponent,
         AppHeaderComponent,
-        BrowserAnimationsModule,
         ChartOptionsComponent,
         CommonModule,
         ComponentsModule,

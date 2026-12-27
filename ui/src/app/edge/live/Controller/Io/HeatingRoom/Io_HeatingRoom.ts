@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { TranslateService } from "@ngx-translate/core";
 import { SharedModule } from "src/app/shared/shared.module";
 import { Language } from "src/app/shared/type/language";
@@ -16,7 +16,7 @@ import nl from "./shared/i18n/nl.json";
 import sv from "./shared/i18n/sv.json";
 
 @NgModule({
-    imports: [BrowserModule, SharedModule, ControllerIoHeatingRoomHomeComponent],
+    imports: [CommonModule, SharedModule, ControllerIoHeatingRoomHomeComponent],
     declarations: [ControllerIoHeatingRoomModeComponent],
     exports: [ControllerIoHeatingRoomHomeComponent],
 })

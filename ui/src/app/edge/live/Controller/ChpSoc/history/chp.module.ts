@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { ControllerChpChartComponent } from "./chart/chart";
 import { FlatComponent } from "./flat/flat";
@@ -8,7 +8,7 @@ import { ControllerChpOverviewComponent } from "./overview/overview";
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         ControllerChpHistoryComponent,
         ControllerChpChartComponent,

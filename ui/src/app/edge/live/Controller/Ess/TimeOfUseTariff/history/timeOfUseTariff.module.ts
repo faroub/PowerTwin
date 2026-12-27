@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { ChartComponent } from "./chart/chart";
 import { FlatComponent } from "./flat/flat";
@@ -7,10 +7,7 @@ import { ControllerEssTimeOfUseTariffHistoryComponent } from "./new-navigation/n
 import { ControllerEssTimeOfUseTariffOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-    ],
+    imports: [CommonModule, SharedModule],
     declarations: [
         FlatComponent,
         ControllerEssTimeOfUseTariffOverviewComponent,
@@ -24,4 +21,4 @@ import { ControllerEssTimeOfUseTariffOverviewComponent } from "./overview/overvi
         ControllerEssTimeOfUseTariffHistoryComponent,
     ],
 })
-export class ControllerEssTimeOfUseTariffHistory { }
+export class ControllerEssTimeOfUseTariffHistory {}

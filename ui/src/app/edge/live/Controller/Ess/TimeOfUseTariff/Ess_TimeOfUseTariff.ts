@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ModalModule } from "src/app/shared/components/modal/modal.module";
 import { SharedModule } from "src/app/shared/shared.module";
 import { FlatComponent } from "./flat/flat";
@@ -13,7 +13,7 @@ import { ControllerEssTimeOfUseTariffSettingsComponent } from "./settings/settin
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         ModalModule,
         ControllerEssTimeOfUseTariffHistory,
@@ -27,10 +27,6 @@ import { ControllerEssTimeOfUseTariffSettingsComponent } from "./settings/settin
         SchedulePowerAndSocChartComponent,
         ScheduleStateAndPriceChartComponent,
     ],
-    exports: [
-        FlatComponent,
-        ControllerEssTimeOfUseTariffHomeComponent,
-        ControllerEssTimeOfUseTariffSettingsComponent,
-    ],
+    exports: [FlatComponent, ControllerEssTimeOfUseTariffHomeComponent, ControllerEssTimeOfUseTariffSettingsComponent],
 })
-export class ControllerEssTimeOfUseTariff { }
+export class ControllerEssTimeOfUseTariff {}

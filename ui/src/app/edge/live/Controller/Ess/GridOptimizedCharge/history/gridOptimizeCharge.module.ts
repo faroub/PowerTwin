@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 
 import { GridOptimizedChargeChartComponent } from "./chart/chart";
@@ -9,10 +9,7 @@ import { ControllerEssGridOptimizedChargeHistoryComponent } from "./new-navigati
 import { ControllerEssGridOptimizedChargeOverviewComponent as ControllerEssGridoptimizedChargeOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-    ],
+    imports: [CommonModule, SharedModule],
     declarations: [
         FlatComponent,
         ControllerEssGridoptimizedChargeOverviewComponent,
@@ -28,4 +25,4 @@ import { ControllerEssGridOptimizedChargeOverviewComponent as ControllerEssGrido
         ControllerEssGridOptimizedChargeHistoryComponent,
     ],
 })
-export class ControllerEssGridOptimizedCharge { }
+export class ControllerEssGridOptimizedCharge {}

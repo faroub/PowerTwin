@@ -77,23 +77,7 @@ export class SimulatorComponent implements OnInit, OnDestroy {
     private telemetryEffectRef: ReturnType<typeof effect> | null = null;
     private connectionEffectRef: ReturnType<typeof effect> | null = null;
 
-    private readonly channelsToSubscribe: ChannelAddress[] = [
-        ChannelAddress.fromString("_sum/EssActivePower"),
-        ChannelAddress.fromString("_sum/EssReactivePower"),
-        ChannelAddress.fromString("_sum/EssSoc"),
-        ChannelAddress.fromString("_sum/GridActivePower"),
-        ChannelAddress.fromString("_sum/ConsumptionActivePower"),
-        ChannelAddress.fromString("_sum/State"),
-    ];
-
-    public ngOnInit(): void {
-        this.service.getCurrentEdge().then((edge) => {
-            if (edge) {
-                this.edge = edge;
-                this.liveDataService.subscribeChannels(this.channelsToSubscribe, edge, "simulator");
-            }
-        });
-
+    public constructor() {
         this.connectionEffectRef = effect(() => {
             const state = this.websocket.state();
             const connected = States.isAtLeast(state, States.AUTHENTICATED);
@@ -130,6 +114,24 @@ export class SimulatorComponent implements OnInit, OnDestroy {
                 consumptionActivePower: allComponents["_sum/ConsumptionActivePower"] ?? current.consumptionActivePower,
                 systemState: allComponents["_sum/State"] ?? current.systemState,
             }));
+        });
+    }
+
+    private readonly channelsToSubscribe: ChannelAddress[] = [
+        ChannelAddress.fromString("_sum/EssActivePower"),
+        ChannelAddress.fromString("_sum/EssReactivePower"),
+        ChannelAddress.fromString("_sum/EssSoc"),
+        ChannelAddress.fromString("_sum/GridActivePower"),
+        ChannelAddress.fromString("_sum/ConsumptionActivePower"),
+        ChannelAddress.fromString("_sum/State"),
+    ];
+
+    public ngOnInit(): void {
+        this.service.getCurrentEdge().then((edge) => {
+            if (edge) {
+                this.edge = edge;
+                this.liveDataService.subscribeChannels(this.channelsToSubscribe, edge, "simulator");
+            }
         });
     }
 

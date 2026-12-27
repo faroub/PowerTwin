@@ -1,6 +1,6 @@
 import { NgOptimizedImage } from "@angular/common";
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { TranslateService } from "@ngx-translate/core";
 import { AppModule } from "src/app/edge/settings/app/app.module";
 import { UpdateAppComponent } from "src/app/edge/settings/app/update.component";
@@ -37,7 +37,7 @@ import sv from "./shared/i18n/sv.json";
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         PipeComponentsModule,
         ModalModule,

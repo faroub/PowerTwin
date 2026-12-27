@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { SharedModule } from "src/app/shared/shared.module";
 import { EnerixControlChartComponent } from "./chart/chart";
 import { FlatComponent } from "./flat/flat";
@@ -7,12 +7,7 @@ import { ControllerEnerixControlHistoryComponent } from "./new-navigation/new-na
 import { ControllerEnerixOverviewComponent as ControllerEnerixControlOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-        EnerixControlChartComponent,
-        ControllerEnerixControlHistoryComponent,
-    ],
+    imports: [CommonModule, SharedModule, EnerixControlChartComponent, ControllerEnerixControlHistoryComponent],
     declarations: [FlatComponent, ControllerEnerixControlOverviewComponent],
     exports: [
         FlatComponent,

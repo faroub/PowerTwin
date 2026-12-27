@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ComponentsBaseModule } from "src/app/shared/components/components.module";
 import { ModalModule } from "src/app/shared/components/modal/modal.module";
 import { SharedModule } from "src/app/shared/shared.module";
@@ -10,22 +10,8 @@ import { ModalComponent } from "./modal/modal";
 import { CommonProductionHomeComponent } from "./new-navigation/new-navigation";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        SharedModule,
-        ModalModule,
-        CommonProductionHistory,
-        ComponentsBaseModule,
-    ],
-    declarations: [
-        FlatComponent,
-        ModalComponent,
-        CommonProductionHomeComponent,
-        CommonProductionDetailsComponent,
-    ],
-    exports: [
-        CommonProductionHomeComponent,
-        FlatComponent,
-    ],
+    imports: [CommonModule, SharedModule, ModalModule, CommonProductionHistory, ComponentsBaseModule],
+    declarations: [FlatComponent, ModalComponent, CommonProductionHomeComponent, CommonProductionDetailsComponent],
+    exports: [CommonProductionHomeComponent, FlatComponent],
 })
-export class CommonProduction { }
+export class CommonProduction {}

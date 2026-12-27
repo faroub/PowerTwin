@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ModalModule } from "src/app/shared/components/modal/modal.module";
 import { SharedModule } from "src/app/shared/shared.module";
 import { ControllerModbusTcpApiDetailsComponent } from "./details/details";
@@ -10,7 +10,7 @@ import { ControllerModbusTcpApiHomeComponent } from "./new-navigation/new-naviga
 
 @NgModule({
     imports: [
-        BrowserModule,
+        CommonModule,
         SharedModule,
         ModalModule,
         ControllerModbusTcpApiHistoryComponent,

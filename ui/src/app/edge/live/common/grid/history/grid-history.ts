@@ -1,5 +1,5 @@
+import { CommonModule } from "@angular/common";
 import { NgModule } from "@angular/core";
-import { BrowserModule } from "@angular/platform-browser";
 import { ChartBaseModule } from "src/app/shared/chart-base.module";
 import { CommonUiModule } from "src/app/shared/common-ui.module";
 import { FooterNavigationModule } from "src/app/shared/components/footer/subnavigation/footerNavigation.module";
@@ -16,12 +16,7 @@ import { CommonGridHistoryComponent } from "./new-navigation/new-navigation";
 import { CommonGridOverviewComponent } from "./overview/overview";
 
 @NgModule({
-    imports: [
-        BrowserModule,
-        FooterNavigationModule,
-        ChartBaseModule,
-        CommonUiModule,
-    ],
+    imports: [CommonModule, FooterNavigationModule, ChartBaseModule, CommonUiModule],
     declarations: [
         FlatComponent,
         ChartComponent,
@@ -52,4 +47,4 @@ import { CommonGridOverviewComponent } from "./overview/overview";
         CommonGridPhaseAccurateOverviewComponent,
     ],
 })
-export class CommonGridHistory { }
+export class CommonGridHistory {}
